@@ -794,16 +794,33 @@ fn parse_slots_single_slot() {
     assert_eq!(ctx.used, 1500);
 }
 
-/// /slots: sum across parallel slots, and tolerate `next_token` as an array.
+/// /slots: `--parallel N` must not multiply the reported window.
 #[test]
-fn parse_slots_parallel_slots() {
+fn parse_slots_parallel_slots_report_one_window() {
+    // The shape a 4-slot server (--parallel 4) really returns: every slot
+    // reports the same per-slot window. Summing them advertised 4x the
+    // configured context (507904 instead of 126976) and froze usage at 1%.
     let json = serde_json::json!([
-        { "id": 0, "n_ctx": 8192, "n_prompt_tokens": 400, "next_token": [{ "n_decoded": 100 }] },
-        { "id": 1, "n_ctx": 8192, "n_prompt_tokens": 50, "next_token": [{ "n_decoded": 0 }] }
+        { "id": 0, "n_ctx": 126976, "n_prompt_tokens": 3000, "next_token": [{ "n_decoded": 193 }] },
+        { "id": 1, "n_ctx": 126976, "n_prompt_tokens": 0, "next_token": [{ "n_decoded": 0 }] },
+        { "id": 2, "n_ctx": 126976, "n_prompt_tokens": 0, "next_token": [{ "n_decoded": 0 }] },
+        { "id": 3, "n_ctx": 126976, "n_prompt_tokens": 0, "next_token": [{ "n_decoded": 0 }] }
     ]);
     let ctx = parse_slots_json(&json).expect("slots context");
-    assert_eq!(ctx.max, 16384);
-    assert_eq!(ctx.used, 550);
+    assert_eq!(ctx.max, 126976, "one slot's window, not 4x it");
+    assert_eq!(ctx.used, 3193, "the busiest (active) slot");
+}
+
+/// Two conversations in flight: the fullest slot is reported.
+#[test]
+fn parse_slots_busiest_slot_wins() {
+    let json = serde_json::json!([
+        { "id": 0, "n_ctx": 8192, "n_prompt_tokens": 400, "next_token": [{ "n_decoded": 100 }] },
+        { "id": 1, "n_ctx": 8192, "n_prompt_tokens": 2000, "next_token": [{ "n_decoded": 50 }] }
+    ]);
+    let ctx = parse_slots_json(&json).expect("slots context");
+    assert_eq!(ctx.max, 8192);
+    assert_eq!(ctx.used, 2050);
 }
 
 /// /slots: idle and unavailable shapes.

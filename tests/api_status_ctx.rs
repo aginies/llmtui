@@ -24,6 +24,8 @@ struct Backend {
     n_ctx: u32,
     /// Number of `GET /slots` requests actually served (cache verification).
     slot_hits: u32,
+    /// Slots the server reports (`--parallel N`); 0 = one slot.
+    parallel: u32,
 }
 
 async fn fake_backend() -> (u16, Arc<Mutex<Backend>>) {
@@ -51,13 +53,24 @@ async fn fake_backend() -> (u16, Arc<Mutex<Backend>>) {
                     let mut b = s.lock().unwrap();
                     b.slot_hits += 1;
                     match b.slot {
-                        Some((prompt, decoded)) => axum::Json(serde_json::json!([{
-                            "id": 0,
-                            "n_ctx": b.n_ctx,
-                            "is_processing": false,
-                            "n_prompt_tokens": prompt,
-                            "next_token": [{ "n_decoded": decoded }],
-                        }])),
+                        Some((prompt, decoded)) => {
+                            // One entry per slot, as a --parallel server does: each
+                            // reports its own window; only the first is busy.
+                            let n = b.parallel.max(1);
+                            let slots: Vec<serde_json::Value> = (0..n)
+                                .map(|i| {
+                                    let (p, d) = if i == 0 { (prompt, decoded) } else { (0, 0) };
+                                    serde_json::json!({
+                                        "id": i,
+                                        "n_ctx": b.n_ctx,
+                                        "is_processing": i == 0,
+                                        "n_prompt_tokens": p,
+                                        "next_token": [{ "n_decoded": d }],
+                                    })
+                                })
+                                .collect();
+                            axum::Json(serde_json::json!(slots))
+                        }
                         None => axum::Json(serde_json::json!({
                             "error": { "code": 501, "message": "slots disabled" }
                         })),
@@ -212,6 +225,29 @@ async fn slot_context_is_cached_for_its_ttl() {
     let fresh = get_slot_context("127.0.0.1", port).await.unwrap();
     assert_eq!((fresh.used, fresh.max), (900, 4096));
     assert_eq!(backend.lock().unwrap().slot_hits, 2);
+}
+
+/// Regression for the 4-slot case: `--parallel 4` must not multiply the
+/// context. Users saw `Context: 3193/507904 (1%)` (4 x 126976) instead of
+/// `3193/126976`.
+#[tokio::test]
+async fn api_status_reports_one_window_with_parallel_slots() {
+    let _guard = TEST_LOCK.lock().await;
+    clear_slot_cache();
+    let (backend_port, backend) = fake_backend().await;
+    let (addr, handle, _keep) = boot_api(backend_port, 126976).await;
+    {
+        let mut b = backend.lock().unwrap();
+        b.parallel = 4;
+        b.n_ctx = 126976;
+        b.slot = Some((3000, 193));
+    }
+    assert_eq!(
+        status_ctx(addr).await,
+        (3193, 126976),
+        "one slot's window and the busiest slot's usage, not the 4x pool"
+    );
+    handle.abort();
 }
 
 /// With `--no-slots` the proxy falls back to the context length it knows.

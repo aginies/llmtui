@@ -1660,23 +1660,29 @@ pub async fn get_metrics(
 /// Context window occupancy of one llama-server slot.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SlotContext {
-    /// Tokens currently held by the slot (prompt + generated).
+    /// Tokens held by the busiest slot (prompt + generated).
     pub used: u32,
-    /// Context window allocated to the slot.
+    /// Context window of **one** slot — what a single conversation can use.
     pub max: u32,
 }
 
 /// Parse the JSON returned by llama-server's `GET /slots`.
 ///
-/// Each slot reports its context window (`n_ctx`), the tokens currently in it
+/// Each slot reports the context window of one conversation (`n_ctx`, which
+/// upstream documents as "context size per slot"), the tokens currently in it
 /// (`n_prompt_tokens`) and how many were generated (`next_token.n_decoded`).
-/// Values are summed across slots so a server started with `--parallel N`
-/// reports the whole window it configured, not one slot's share.
+///
+/// Slots are deliberately **not** summed: with `--parallel N` there are N slots
+/// holding N conversations, each with its own `n_ctx`; their sum is the size of
+/// the KV pool, not a window any conversation can fill. Reporting the sum made
+/// a 4-slot server display 4× the configured context (and 1% usage forever).
+/// The busiest slot is reported instead — for a single conversation that is the
+/// active one.
 pub fn parse_slots_json(json: &serde_json::Value) -> Option<SlotContext> {
     let slots = json.as_array()?;
     let mut ctx = SlotContext::default();
     for slot in slots {
-        ctx.max += slot.get("n_ctx").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let n_ctx = slot.get("n_ctx").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         let prompt = slot
             .get("n_prompt_tokens")
             .and_then(|v| v.as_u64())
@@ -1692,7 +1698,8 @@ pub fn parse_slots_json(json: &serde_json::Value) -> Option<SlotContext> {
             Some(v) => v.get("n_decoded").and_then(|v| v.as_u64()).unwrap_or(0),
             None => 0,
         } as u32;
-        ctx.used += prompt.saturating_add(generated);
+        ctx.max = ctx.max.max(n_ctx);
+        ctx.used = ctx.used.max(prompt.saturating_add(generated));
     }
     if ctx.max == 0 {
         None
