@@ -39,14 +39,28 @@ body[data-theme="light"] {
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; background: var(--bg); color: var(--fg); height: 100vh; height: 100dvh; display: flex; overflow: hidden; }
-#sidebar { width: 260px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; transition: width 0.2s; }
+#sidebar { width: var(--sidebar-w, 260px); background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; transition: width 0.2s; position: relative; }
+#sidebar.resizing { transition: none; }
 #sidebar.hidden { width: 0; overflow: hidden; }
+#sidebar-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; z-index: 6; cursor: col-resize; background: transparent; transition: background 0.15s, opacity 0.15s; touch-action: none; }
+#sidebar-resizer:hover, #sidebar.resizing #sidebar-resizer { background: var(--accent); opacity: 0.55; }
 #sidebar-backdrop { display: none; }
 #new-conv { margin: 10px; padding: 10px 14px; background: var(--panel2); border: 1px solid var(--border); color: var(--green); cursor: pointer; font-size: 0.95rem; text-align: left; border-radius: 8px; font-family: inherit; transition: border-color 0.15s, background 0.15s; }
 #new-conv:hover { background: var(--hover); border-color: var(--green); }
-#conv-search { margin: 0 10px 8px; padding: 8px 12px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--fg); font-size: 0.85rem; font-family: inherit; outline: none; transition: border-color 0.15s; }
+#conv-toolbar { display: flex; gap: 6px; margin: 0 10px 8px; align-items: stretch; }
+#conv-search { flex: 1; min-width: 0; padding: 8px 12px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--fg); font-size: 0.85rem; font-family: inherit; outline: none; transition: border-color 0.15s; }
 #conv-search:focus { border-color: var(--accent); }
 #conv-search::placeholder { color: var(--muted); }
+#conv-select-toggle { flex-shrink: 0; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); cursor: pointer; font-size: 1rem; padding: 0 10px; font-family: inherit; transition: color 0.15s, border-color 0.15s, background 0.15s; }
+#conv-select-toggle:hover { color: var(--accent); border-color: var(--accent); }
+#conv-select-toggle.on { color: var(--accent); border-color: var(--accent); background: var(--hover); }
+#select-bar { display: none; gap: 8px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--border); background: var(--panel2); }
+#select-bar.show { display: flex; }
+#select-count { flex: 1; font-size: 0.78rem; color: var(--muted); }
+#select-bar button { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; color: var(--fg); cursor: pointer; font-size: 0.78rem; padding: 7px 12px; font-family: inherit; min-height: 30px; }
+#select-bar button:hover { background: var(--hover); }
+#select-del { color: var(--crit); border-color: var(--crit); }
+#select-del:disabled { opacity: 0.45; cursor: default; color: var(--muted); border-color: var(--border); background: var(--panel); }
 #conv-list { flex: 1; overflow-y: auto; list-style: none; padding: 0 6px; scrollbar-width: thin; scrollbar-color: var(--muted) transparent; }
 #conv-list::-webkit-scrollbar { width: 6px; }
 #conv-list::-webkit-scrollbar-track { background: transparent; }
@@ -57,9 +71,14 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 .conv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-meta { flex: 1; display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .conv-date { font-size: 0.7rem; color: var(--muted); }
-.conv-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.05rem; line-height: 1; padding: 2px 5px; border-radius: 4px; opacity: 0; transition: opacity 0.12s; }
+.conv-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.05rem; line-height: 1; padding: 2px 5px; border-radius: 4px; opacity: 0.5; transition: opacity 0.12s, color 0.12s; }
 #conv-list li:hover .conv-del, #conv-list li.active .conv-del { opacity: 1; }
 .conv-del:hover { color: var(--crit); background: var(--hover); }
+#conv-list.select-mode li { cursor: pointer; }
+#conv-list li.selected { background: var(--panel2); border-left-color: var(--crit); }
+#conv-list.select-mode .conv-del { display: none; }
+.conv-check { flex-shrink: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+@media (hover: none) { .conv-del { opacity: 0.85; } }
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #status-bar { padding: 9px 14px; background: var(--panel); font-size: 0.8rem; color: var(--muted); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
 #status-bar > span { display: flex; align-items: center; gap: 8px; }
@@ -213,6 +232,7 @@ pre:hover .code-copy-btn { opacity: 1; }
   .msg-action-btn { padding: 6px 10px; font-size: 0.8rem; }
   .code-copy-btn { padding: 4px 9px; font-size: 0.75rem; }
   .conv-del { opacity: 1; padding: 4px 8px; font-size: 1.2rem; }
+  #sidebar-resizer { display: none; }
 }
 </style>
 </head>
@@ -221,8 +241,17 @@ pre:hover .code-copy-btn { opacity: 1; }
 <div id="sidebar-backdrop"></div>
 <div id="sidebar">
   <button id="new-conv">+ New Conversation</button>
-  <input id="conv-search" type="text" placeholder="Search..." />
+  <div id="conv-toolbar">
+    <input id="conv-search" type="text" placeholder="Search..." />
+    <button id="conv-select-toggle" title="Select conversations">&#9745;</button>
+  </div>
   <ul id="conv-list"></ul>
+  <div id="select-bar">
+    <span id="select-count"></span>
+    <button id="select-del" disabled>Delete</button>
+    <button id="select-cancel">Cancel</button>
+  </div>
+  <div id="sidebar-resizer"></div>
 </div>
 
 <div id="main">
@@ -315,6 +344,11 @@ const I18N = {
     'pdf': 'PDF',
     'open': 'Open',
     'delete': 'Delete',
+    'delete.selected.confirm': 'Delete {n} conversation(s)?',
+    'select.toggle': 'Select conversations',
+    'select.count': '{n} selected',
+    'select.delete': 'Delete',
+    'select.cancel': 'Cancel',
     'jump.latest': 'Jump to latest',
     'remove': 'Remove',
     'new.chat': 'New Chat',
@@ -364,6 +398,11 @@ const I18N = {
     'pdf': 'PDF',
     'open': 'Ouvrir',
     'delete': 'Supprimer',
+    'delete.selected.confirm': 'Supprimer {n} conversation(s) ?',
+    'select.toggle': 'S\u00e9lectionner des conversations',
+    'select.count': '{n} s\u00e9lectionn\u00e9e(s)',
+    'select.delete': 'Supprimer',
+    'select.cancel': 'Annuler',
     'jump.latest': 'Aller au plus r\u00e9cent',
     'remove': 'Supprimer',
     'new.chat': 'Nouvelle discussion',
@@ -414,6 +453,11 @@ const I18N = {
     'pdf': 'PDF',
     'open': 'Apri',
     'delete': 'Elimina',
+    'delete.selected.confirm': 'Eliminare {n} conversazione/i?',
+    'select.toggle': 'Seleziona conversazioni',
+    'select.count': '{n} selezionata/e',
+    'select.delete': 'Elimina',
+    'select.cancel': 'Annulla',
     'jump.latest': 'Vai all\'ultimo',
     'remove': 'Rimuovi',
     'new.chat': 'Nuova chat',
@@ -438,6 +482,10 @@ function t(key) {
   return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key;
 }
 
+function tf(key, n) {
+  return t(key).split('{n}').join(n);
+}
+
 // Cached DOM references for performance
 const DOM = {};
 function cacheDOM() {
@@ -445,6 +493,12 @@ function cacheDOM() {
   DOM.sidebarBackdrop = document.getElementById('sidebar-backdrop');
   DOM.newConv = document.getElementById('new-conv');
   DOM.convSearch = document.getElementById('conv-search');
+  DOM.convSelectToggle = document.getElementById('conv-select-toggle');
+  DOM.sidebarResizer = document.getElementById('sidebar-resizer');
+  DOM.selectBar = document.getElementById('select-bar');
+  DOM.selectCount = document.getElementById('select-count');
+  DOM.selectDel = document.getElementById('select-del');
+  DOM.selectCancel = document.getElementById('select-cancel');
   DOM.convList = document.getElementById('conv-list');
   DOM.main = document.getElementById('main');
   DOM.statusBar = document.getElementById('status-bar');
@@ -503,6 +557,7 @@ function applyLang() {
   if (DOM.themeToggle) DOM.themeToggle.title = t('toggle.theme');
   if (DOM.attachBtn) DOM.attachBtn.title = t('attach.files');
   if (DOM.convSearch) DOM.convSearch.placeholder = t('search.placeholder');
+  updateSelectBar();
   if (DOM.messages) DOM.messages.dataset.empty = t('empty.state');
   if (DOM.metricsBar) {
     const items = DOM.metricsBar.querySelectorAll('.m-item');
@@ -591,18 +646,73 @@ function deleteConversation(id) {
   if (isStreaming && id === currentConvId) return;
   if (!confirm(t('delete.confirm'))) return;
   delete conversations[id];
+  selectedConvs.delete(id);
   saveConversations();
   if (id === currentConvId) {
-    const remaining = Object.keys(conversations)
-      .sort((a, b) => (conversations[b].lastUsed || 0) - (conversations[a].lastUsed || 0));
-    if (remaining.length > 0) {
-      switchConversation(remaining[0]);
-    } else {
-      createConversation(true);
-    }
+    switchToMostRecentConversation();
   } else {
     renderConvList();
   }
+}
+
+/// After one or more conversations were removed: fall back to the most recently
+/// used remaining conversation, or start a fresh one when none are left.
+function switchToMostRecentConversation() {
+  const remaining = Object.keys(conversations)
+    .sort((a, b) => (conversations[b].lastUsed || 0) - (conversations[a].lastUsed || 0));
+  if (remaining.length > 0) {
+    switchConversation(remaining[0]);
+  } else {
+    createConversation(true);
+  }
+}
+
+// ── Conversation multi-select ───────────────────────────────────
+
+function setSelectMode(on) {
+  selectMode = on;
+  if (!on) selectedConvs.clear();
+  if (DOM.convList) DOM.convList.classList.toggle('select-mode', on);
+  renderConvList();
+  updateSelectBar();
+}
+
+function toggleConvSelected(id) {
+  if (selectedConvs.has(id)) selectedConvs.delete(id);
+  else selectedConvs.add(id);
+  renderConvList();
+  updateSelectBar();
+}
+
+function updateSelectBar() {
+  if (!DOM.selectBar) return;
+  DOM.selectBar.classList.toggle('show', selectMode);
+  if (DOM.convSelectToggle) {
+    DOM.convSelectToggle.classList.toggle('on', selectMode);
+    DOM.convSelectToggle.title = t('select.toggle');
+  }
+  if (!selectMode) return;
+  const n = selectedConvs.size;
+  DOM.selectCount.textContent = tf('select.count', n);
+  DOM.selectDel.textContent = t('select.delete');
+  DOM.selectDel.disabled = n === 0;
+  DOM.selectCancel.textContent = t('select.cancel');
+}
+
+function deleteSelectedConversations() {
+  // The conversation currently streaming cannot be removed: skip it (and keep
+  // it selected) instead of aborting the whole action.
+  const deletable = [...selectedConvs].filter((id) => conversations[id] && !(isStreaming && id === currentConvId));
+  if (deletable.length === 0) return;
+  if (!confirm(tf('delete.selected.confirm', deletable.length))) return;
+  const removedCurrent = deletable.includes(currentConvId);
+  for (const id of deletable) {
+    delete conversations[id];
+    selectedConvs.delete(id);
+  }
+  saveConversations();
+  setSelectMode(false);
+  if (removedCurrent) switchToMostRecentConversation();
 }
 
 function authHeaders() {
@@ -641,6 +751,62 @@ function uuid() { return crypto.randomUUID(); }
 
 let pendingAttachments = [];
 let convSearchTerm = '';
+// Multi-select of conversations in the sidebar ("select then delete").
+let selectMode = false;
+const selectedConvs = new Set();
+
+// Resizable conversation column.
+const SIDEBAR_W_KEY = 'llm-manager-sidebar-width';
+const SIDEBAR_MIN_W = 180;
+const SIDEBAR_MAX_W = 560;
+const SIDEBAR_DEFAULT_W = 260;
+
+function sidebarMaxWidth() {
+  // Never let the sidebar eat more than 60% of the window.
+  return Math.max(SIDEBAR_MIN_W, Math.min(SIDEBAR_MAX_W, Math.round(window.innerWidth * 0.6)));
+}
+
+function applySidebarWidth(px) {
+  const w = Math.round(Math.max(SIDEBAR_MIN_W, Math.min(sidebarMaxWidth(), px)));
+  document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+  return w;
+}
+
+/// Drag the sidebar's right edge to resize it; the width is remembered.
+function initSidebarResizer() {
+  const saved = parseInt(localStorage.getItem(SIDEBAR_W_KEY) || '', 10);
+  if (!Number.isNaN(saved)) applySidebarWidth(saved);
+  const handle = DOM.sidebarResizer;
+  if (!handle || !DOM.sidebar) return;
+  let startX = 0;
+  let startW = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    startX = e.clientX;
+    startW = DOM.sidebar.getBoundingClientRect().width;
+    DOM.sidebar.classList.add('resizing');
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.hasPointerCapture(e.pointerId)) return;
+    applySidebarWidth(startW + (e.clientX - startX));
+  });
+  const end = (e) => {
+    if (!DOM.sidebar.classList.contains('resizing')) return;
+    DOM.sidebar.classList.remove('resizing');
+    if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+    localStorage.setItem(SIDEBAR_W_KEY, String(Math.round(DOM.sidebar.getBoundingClientRect().width)));
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('dblclick', () => {
+    localStorage.setItem(SIDEBAR_W_KEY, String(applySidebarWidth(SIDEBAR_DEFAULT_W)));
+  });
+  window.addEventListener('resize', () => {
+    const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w'), 10);
+    if (!Number.isNaN(cur)) applySidebarWidth(cur);
+  });
+}
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -1126,7 +1292,21 @@ function renderConvList() {
     const li = document.createElement('li');
     li.className = 'conv-item';
     li.dataset.id = id;
-    li.addEventListener('click', () => switchConversation(id));
+    li.addEventListener('click', () => (selectMode ? toggleConvSelected(id) : switchConversation(id)));
+    if (selectMode) {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'conv-check';
+      cb.checked = selectedConvs.has(id);
+      cb.tabIndex = -1; // the whole row toggles it
+      cb.setAttribute('aria-label', conversations[id].name);
+      cb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleConvSelected(id);
+      });
+      li.appendChild(cb);
+      if (selectedConvs.has(id)) li.classList.add('selected');
+    }
     const meta = document.createElement('div');
     meta.className = 'conv-meta';
     const name = document.createElement('span');
@@ -1135,6 +1315,8 @@ function renderConvList() {
     name.title = conversations[id].name;
     name.addEventListener('dblclick', (e) => {
       e.stopPropagation();
+      // Renaming is disabled while selecting (the row click toggles selection).
+      if (selectMode) return;
       startRenameConversation(id, name);
     });
     meta.appendChild(name);
@@ -1143,15 +1325,17 @@ function renderConvList() {
     date.textContent = new Date(conversations[id].lastUsed || 0).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
     meta.appendChild(date);
     li.appendChild(meta);
-    const del = document.createElement('button');
-    del.className = 'conv-del';
-    del.textContent = '\u00d7';
-    del.title = t('delete');
-    del.addEventListener('click', (e) => {
-      e.stopPropagation();
-      deleteConversation(id);
-    });
-    li.appendChild(del);
+    if (!selectMode) {
+      const del = document.createElement('button');
+      del.className = 'conv-del';
+      del.textContent = '\u00d7';
+      del.title = t('delete');
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteConversation(id);
+      });
+      li.appendChild(del);
+    }
     if (id === currentConvId) li.classList.add('active');
     list.appendChild(li);
   }
@@ -1989,6 +2173,7 @@ function applyTheme(theme) {
 
 document.addEventListener('DOMContentLoaded', () => {
   cacheDOM();
+  initSidebarResizer();
   DOM.newConv.addEventListener('click', () => {
     createConversation();
     if (window.matchMedia('(max-width: 768px)').matches) setSidebarVisible(false);
@@ -2007,6 +2192,13 @@ document.addEventListener('DOMContentLoaded', () => {
     setSidebarVisible(DOM.sidebar.classList.contains('hidden'));
   });
   DOM.sidebarBackdrop.addEventListener('click', () => setSidebarVisible(false));
+  DOM.convSelectToggle.addEventListener('click', () => setSelectMode(!selectMode));
+  DOM.selectCancel.addEventListener('click', () => setSelectMode(false));
+  DOM.selectDel.addEventListener('click', deleteSelectedConversations);
+  // Escape leaves select mode (the search box swallows it when focused).
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && selectMode && e.target !== DOM.convSearch) setSelectMode(false);
+  });
   DOM.convSearch.addEventListener('input', (e) => {
     convSearchTerm = e.target.value;
     renderConvList();
