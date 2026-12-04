@@ -246,6 +246,7 @@ impl App {
                 list_sort_version: 0,
                 last_list_sort_by: crate::models::ListSort::Name,
                 last_list_filter: String::new(),
+                last_loaded_models: Vec::new(),
                 ctx_cache: HashMap::new(),
                 ctx_cache_version: 0,
                 downloaded_filenames: std::collections::HashSet::new(),

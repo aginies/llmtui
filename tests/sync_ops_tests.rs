@@ -136,3 +136,96 @@ fn subdirectory_prefix_match() {
     // Should match because the file is in the exact directory matching the model_id
     assert!(model_is_downloaded(&models, "unsloth/Qwen3.5-4B-MTP-GGUF"));
 }
+
+// ── get_sorted_model_indices: loaded model pinned on top ────────
+
+use llm_manager::config::Config;
+use llm_manager::models::{ListSort, ModelState};
+use llm_manager::tui::app::{App, ModelsMode};
+
+fn make_app_with_models(names: &[&str]) -> App {
+    let mut app = App::new(Config::default());
+    app.models = names.iter().map(|n| make_discovered(n)).collect();
+    app
+}
+
+#[test]
+fn loaded_model_pinned_on_top_when_sorted_by_name() {
+    let mut app = make_app_with_models(&["a.gguf", "b.gguf", "c.gguf"]);
+    app.models_mode = ModelsMode::List {
+        sort_by: ListSort::Name,
+    };
+    app.model_states.insert(
+        "c.gguf".to_string(),
+        ModelState::Loaded {
+            port: 8080,
+            pid: 42,
+        },
+    );
+
+    let sorted = app.get_sorted_model_indices().to_vec();
+    let names: Vec<&str> = sorted
+        .iter()
+        .map(|&i| app.models[i].display_name.as_str())
+        .collect();
+    assert_eq!(names, vec!["c.gguf", "a.gguf", "b.gguf"]);
+}
+
+#[test]
+fn loaded_model_pinned_for_every_sort_mode() {
+    for sort_by in [
+        ListSort::Name,
+        ListSort::Status,
+        ListSort::Params,
+        ListSort::Qual,
+        ListSort::Context,
+        ListSort::Architecture,
+    ] {
+        let mut app = make_app_with_models(&["a.gguf", "b.gguf", "c.gguf"]);
+        app.models_mode = ModelsMode::List { sort_by };
+        app.model_states.insert(
+            "b.gguf".to_string(),
+            ModelState::Loaded {
+                port: 8080,
+                pid: 42,
+            },
+        );
+
+        let sorted = app.get_sorted_model_indices().to_vec();
+        assert_eq!(
+            app.models[sorted[0]].display_name, "b.gguf",
+            "loaded model not pinned for sort {:?}",
+            sort_by
+        );
+        assert_eq!(sorted.len(), 3);
+    }
+}
+
+#[test]
+fn pinning_updates_when_model_load_state_changes() {
+    let mut app = make_app_with_models(&["a.gguf", "b.gguf", "c.gguf"]);
+    app.models_mode = ModelsMode::List {
+        sort_by: ListSort::Name,
+    };
+
+    // Nothing loaded: plain name order.
+    let sorted = app.get_sorted_model_indices().to_vec();
+    assert_eq!(app.models[sorted[0]].display_name, "a.gguf");
+
+    // Loading c.gguf afterwards must invalidate the cached order.
+    app.model_states.insert(
+        "c.gguf".to_string(),
+        ModelState::Loaded {
+            port: 8080,
+            pid: 42,
+        },
+    );
+    let sorted = app.get_sorted_model_indices().to_vec();
+    assert_eq!(app.models[sorted[0]].display_name, "c.gguf");
+
+    // Unloading it again restores plain name order.
+    app.model_states
+        .insert("c.gguf".to_string(), ModelState::Available);
+    let sorted = app.get_sorted_model_indices().to_vec();
+    assert_eq!(app.models[sorted[0]].display_name, "a.gguf");
+}

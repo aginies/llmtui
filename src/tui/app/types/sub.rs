@@ -213,6 +213,8 @@ pub struct SearchState {
     pub list_sort_version: u64,
     pub last_list_sort_by: crate::models::ListSort,
     pub last_list_filter: String,
+    /// Loaded model names the cached order was built with (they are pinned on top).
+    pub last_loaded_models: Vec<String>,
     // ── Cache for context settings map (list mode) ──
     pub ctx_cache: HashMap<String, (u32, bool, f32)>,
     pub ctx_cache_version: u64,

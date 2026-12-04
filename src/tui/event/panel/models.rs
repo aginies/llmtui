@@ -531,5 +531,8 @@ fn get_sorted_indices(app: &App, filtered: &[usize]) -> Vec<usize> {
             }
         }
     });
+    // Keep the loaded model at the top of the list, whatever the sort order
+    // (stable pass: the sorted order is preserved within each group).
+    sorted.sort_by_key(|&i| !app.is_model_loaded(&app.models[i].display_name));
     sorted
 }

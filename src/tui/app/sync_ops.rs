@@ -203,10 +203,14 @@ impl App {
             _ => return &[],
         };
         let filter = self.search.local_filter.to_lowercase();
+        // Loaded models are pinned on top of the list, so a change in the
+        // loaded set must invalidate the cached order too.
+        let loaded = self.sorted_loaded_model_names();
 
         if self.search.list_sort_version == 0
             || self.search.last_list_sort_by != sort_by
             || self.search.last_list_filter != filter
+            || self.search.last_loaded_models != loaded
         {
             let mut sorted: Vec<usize> = self.get_filtered_model_indices();
             self.sort_model_indices(&mut sorted, sort_by);
@@ -214,8 +218,22 @@ impl App {
             self.search.list_sort_version = 1;
             self.search.last_list_sort_by = sort_by;
             self.search.last_list_filter = filter;
+            self.search.last_loaded_models = loaded;
         }
         &self.search.list_sorted_indices
+    }
+
+    /// Display names of the currently loaded models, sorted so the cache
+    /// validity check does not depend on HashMap iteration order.
+    fn sorted_loaded_model_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .model_states
+            .iter()
+            .filter(|(_, state)| matches!(state, crate::models::ModelState::Loaded { .. }))
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
     }
 
     fn sort_model_indices(&self, indices: &mut [usize], sort_by: crate::models::ListSort) {
@@ -299,6 +317,9 @@ impl App {
                 }
             }
         });
+        // Keep the loaded model at the top of the list, whatever the sort order.
+        // Stable second pass: the sorted order is preserved within each group.
+        indices.sort_by_key(|&i| !self.is_model_loaded(&self.models[i].display_name));
     }
 
     pub fn get_ctx_cache(&mut self) -> &HashMap<String, (u32, bool, f32)> {
