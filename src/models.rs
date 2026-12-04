@@ -1494,7 +1494,7 @@ pub fn arch_to_pipeline_tag(arch: &str) -> Option<&'static str> {
     match arch {
         // Text generation
         "llama" | "llama-moe" | "qwen" | "qwen2" | "qwen2moe" | "qwen3" | "qwen3moe"
-        | "qwen3next" | "qwen35" | "qwen35moe" | "qwen2vl" | "qwen3vl" | "qwen3vlmoe"
+        | "qwen3next" | "qwen35" | "qwen35moe" | "qwen4exp" | "qwen2vl" | "qwen3vl" | "qwen3vlmoe"
         | "mistral" | "mistral3" | "mistral4" | "gemma" | "gemma2" | "gemma3" | "gemma3n"
         | "gemma4" | "gemma4-assistant" | "gemma-embedding" | "cohere" | "cohere2" | "deepseek"
         | "deepseek2" | "deepseek2-ocr" | "deepseek32" | "phi2" | "phi3" | "phimoe" | "phi4"
@@ -1530,6 +1530,14 @@ pub fn arch_to_pipeline_tag(arch: &str) -> Option<&'static str> {
         "stable-diffusion" => Some("text-to-image"),
         _ => None,
     }
+}
+
+/// Whether a GGUF architecture is a Mixture-of-Experts model.
+///
+/// Most MoE architectures contain `moe` in their name; the ones that do not are
+/// listed explicitly (e.g. `qwen4exp`, whose name refers to its experts).
+pub fn arch_is_moe(arch: &str) -> bool {
+    arch.contains("moe") || arch == "qwen4exp"
 }
 
 /// Map a GGUF architecture string to a llama.cpp built-in chat template name.

@@ -416,7 +416,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
                     let params_str = meta
                         .map(|m| {
                             let mut p = m.model_parameters.clone();
-                            if m.arch.contains("moe") && !p.is_empty() {
+                            if crate::models::arch_is_moe(&m.arch) && !p.is_empty() {
                                 p = format!("{} MoE", p);
                             }
                             p
@@ -532,7 +532,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
                         )])
                     };
 
-                    let is_moe = meta.map(|m| m.arch.contains("moe")).unwrap_or(false);
+                    let is_moe = meta
+                        .map(|m| crate::models::arch_is_moe(&m.arch))
+                        .unwrap_or(false);
                     let params_style = if params_str.is_empty() {
                         Style::default().fg(DIM_GRAY)
                     } else if is_moe {
@@ -559,7 +561,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
 
                     let arch_style = if meta
                         .as_ref()
-                        .map(|m| m.arch.contains("moe"))
+                        .map(|m| crate::models::arch_is_moe(&m.arch))
                         .unwrap_or(false)
                     {
                         Style::default().fg(MAGENTA)

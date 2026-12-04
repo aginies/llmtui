@@ -1616,6 +1616,21 @@ fn builtin_chat_templates_sorted_and_unique() {
 }
 
 #[test]
+fn arch_to_pipeline_tag_knows_qwen4exp() {
+    assert_eq!(arch_to_pipeline_tag("qwen4exp"), Some("text-generation"));
+}
+
+#[test]
+fn arch_is_moe_detects_named_and_moe_hosted_archs() {
+    for arch in ["qwen3moe", "qwen35moe", "qwen4exp", "phimoe", "olmoe"] {
+        assert!(arch_is_moe(arch), "arch '{}' should be MoE", arch);
+    }
+    for arch in ["qwen3", "qwen35", "llama", "gemma3"] {
+        assert!(!arch_is_moe(arch), "arch '{}' should be dense", arch);
+    }
+}
+
+#[test]
 fn arch_to_chat_template_maps_to_builtin_names() {
     let archs = [
         "llama",
@@ -1632,6 +1647,7 @@ fn arch_to_chat_template_maps_to_builtin_names() {
         "qwen3next",
         "qwen35",
         "qwen35moe",
+        "qwen4exp",
         "qwen2vl",
         "qwen3vl",
         "qwen3vlmoe",
