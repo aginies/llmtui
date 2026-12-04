@@ -1298,6 +1298,11 @@ pub fn parse_metrics_text(text: &str) -> ServerMetrics {
     let mut ctx_used_slots = 0u32;
     let mut ctx_used_global = 0u32;
     let mut ctx_max_global = 0u32;
+    // `kv_cache_usage_ratio` seen in this payload. Applied after the loop:
+    // the ratio is only meaningful once the context size is known, and the
+    // exposition order is not guaranteed (computing it inline silently
+    // dropped the value whenever the ratio line came before the size line).
+    let mut ctx_ratio_global: Option<f64> = None;
 
     let mut vram_used_slots = 0u64;
     let mut vram_total_slots = 0u64;
@@ -1366,7 +1371,10 @@ pub fn parse_metrics_text(text: &str) -> ServerMetrics {
             | "llamacpp:n_tokens_used"
             | "llama_server_n_tokens_used"
             | "llama_server_n_past"
-            | "llamacpp:n_past" => {
+            | "llamacpp:n_past"
+            | "llamacpp:kv_cache_tokens"
+            | "kv_cache_tokens"
+            | "llama_server_kv_cache_tokens" => {
                 if is_slot {
                     ctx_used_slots += val as u32;
                 } else {
@@ -1378,9 +1386,7 @@ pub fn parse_metrics_text(text: &str) -> ServerMetrics {
             | "kv_cache_tokens_total"
             | "llama_server_kv_cache_tokens_total"
             | "llamacpp:n_ctx"
-            | "llamacpp:n_tokens_max"
-            | "llama_server_n_ctx"
-            | "llama_server_n_tokens_max" => {
+            | "llama_server_n_ctx" => {
                 if is_slot {
                     ctx_max_slots += val as u32;
                 } else {
@@ -1407,10 +1413,13 @@ pub fn parse_metrics_text(text: &str) -> ServerMetrics {
                 m.busy = m.busy || val > 0.0;
             }
             "llamacpp:kv_cache_usage_ratio" | "llama_server_kv_cache_usage_ratio" => {
-                if !is_slot && ctx_max_global > 0 {
-                    ctx_used_global = ctx_used_global.max((val * ctx_max_global as f64) as u32);
+                if !is_slot {
+                    ctx_ratio_global = Some(val);
                 }
             }
+            // `llamacpp:n_tokens_max` is documented as "high watermark of the
+            // context size observed" — a counter, not the context window. It
+            // must not be reported as ctx_max (it only ever grows with usage).
             _ => {
                 tracing::debug!("Unknown metric: {}", name);
             }
@@ -1435,6 +1444,21 @@ pub fn parse_metrics_text(text: &str) -> ServerMetrics {
 
     // ctx_used = tokens currently in the KV cache.
     // ctx_max = the total context window size allocated by the server.
+    // A used-token gauge is authoritative; the usage ratio is a fallback that
+    // needs the context size, so it is applied here, once it is known.
+    if ctx_used_global == 0
+        && let Some(ratio) = ctx_ratio_global
+    {
+        let max = if ctx_max_slots > 0 {
+            ctx_max_slots
+        } else {
+            ctx_max_global
+        };
+        if max > 0 {
+            ctx_used_global = (ratio * max as f64).round() as u32;
+            ctx_used_slots = ctx_used_global;
+        }
+    }
     m.ctx_used = if ctx_used_slots > 0 {
         ctx_used_slots
     } else {
@@ -1631,6 +1655,122 @@ pub async fn get_metrics(
     }
 
     Ok(m)
+}
+
+/// Context window occupancy of one llama-server slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SlotContext {
+    /// Tokens currently held by the slot (prompt + generated).
+    pub used: u32,
+    /// Context window allocated to the slot.
+    pub max: u32,
+}
+
+/// Parse the JSON returned by llama-server's `GET /slots`.
+///
+/// Each slot reports its context window (`n_ctx`), the tokens currently in it
+/// (`n_prompt_tokens`) and how many were generated (`next_token.n_decoded`).
+/// Values are summed across slots so a server started with `--parallel N`
+/// reports the whole window it configured, not one slot's share.
+pub fn parse_slots_json(json: &serde_json::Value) -> Option<SlotContext> {
+    let slots = json.as_array()?;
+    let mut ctx = SlotContext::default();
+    for slot in slots {
+        ctx.max += slot.get("n_ctx").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let prompt = slot
+            .get("n_prompt_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        // `next_token` is documented as an array in some builds and as an
+        // object in others; accept both.
+        let generated = match slot.get("next_token") {
+            Some(serde_json::Value::Array(a)) => a
+                .first()
+                .and_then(|v| v.get("n_decoded"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            Some(v) => v.get("n_decoded").and_then(|v| v.as_u64()).unwrap_or(0),
+            None => 0,
+        } as u32;
+        ctx.used += prompt.saturating_add(generated);
+    }
+    if ctx.max == 0 {
+        None
+    } else {
+        Some(ctx)
+    }
+}
+
+/// Query the live context occupancy from llama-server's `/slots` endpoint.
+///
+/// This is the only source of live context usage: llama-server's `/metrics`
+/// exposes no KV-cache gauge on current builds (and its `n_tokens_max` is a
+/// high-watermark counter, not the window size). Fails when the server runs
+/// with `--no-slots` or is unreachable; callers treat that as "unknown".
+///
+/// Results are cached for [`SLOTS_CACHE_TTL`]: the value is polled by the TUI
+/// metrics task and by every open chat page, all of which would otherwise hit
+/// the endpoint independently. Context occupancy moves slowly enough that a
+/// 3 s resolution is indistinguishable from live.
+pub async fn get_slot_context(host: &str, port: u16) -> Result<SlotContext, String> {
+    let host = clean_host(host);
+    if let Some(ctx) = cached_slot_context(&host, port) {
+        return Ok(ctx);
+    }
+    let url = format!("http://{}:{}/slots", host, port);
+    let fetch = async {
+        let resp = HTTP_CLIENT
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get slots: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Slots returned {}", resp.status()));
+        }
+        let json: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Failed to read slots: {e}"))?;
+        parse_slots_json(&json).ok_or_else(|| "Slots reported no context size".to_string())
+    };
+    // Bounded: /api/status is polled by the chat UI, so a hung backend must not
+    // stall the whole status response (the value is cosmetic, not required).
+    let ctx = tokio::time::timeout(SLOT_REQUEST_TIMEOUT, fetch)
+        .await
+        .map_err(|_| "Slots request timed out".to_string())??;
+    if let Ok(mut cache) = SLOTS_CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), host, port, ctx));
+    }
+    Ok(ctx)
+}
+
+/// Drop the cached `/slots` value (e.g. right after the running model changed,
+/// so the next poll reports the new model's window instead of the old one).
+pub fn clear_slot_cache() {
+    if let Ok(mut cache) = SLOTS_CACHE.lock() {
+        *cache = None;
+    }
+}
+
+/// How long a `/slots` answer is reused.
+pub const SLOTS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Upper bound for a single `/slots` request.
+const SLOT_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Last successful `/slots` answer: `(fetched_at, host, port, value)`.
+type SlotCacheEntry = (std::time::Instant, String, u16, SlotContext);
+static SLOTS_CACHE: LazyLock<std::sync::Mutex<Option<SlotCacheEntry>>> =
+    LazyLock::new(|| std::sync::Mutex::new(None));
+
+fn cached_slot_context(host: &str, port: u16) -> Option<SlotContext> {
+    let cache = SLOTS_CACHE.lock().ok()?;
+    let (at, cached_host, cached_port, ctx) = cache.as_ref()?;
+    if *cached_port == port && cached_host == host && at.elapsed() < SLOTS_CACHE_TTL {
+        Some(*ctx)
+    } else {
+        None
+    }
 }
 
 /// Get VRAM usage using nvidia-smi

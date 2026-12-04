@@ -159,6 +159,13 @@ async fn start_metrics_polling_task(
         if let Some(v) = last_log_metrics.prompt_tokens {
             ws_metrics.prompt_tokens = v;
         }
+        // Live context occupancy wins over both the start-up snapshot and the
+        // log-derived value: /metrics exposes no KV-cache gauge on current
+        // llama-server builds. Ignored when the server runs with --no-slots.
+        if let Ok(slot) = server::get_slot_context(&host, port).await {
+            ws_metrics.ctx_used = slot.used;
+            ws_metrics.ctx_max = slot.max;
+        }
         if let Some(v) = last_log_metrics.prompt_progress {
             ws_metrics.prompt_progress = v;
         }

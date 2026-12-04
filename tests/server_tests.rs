@@ -743,3 +743,78 @@ fn test_build_bench_cmd_display_contains_binary() {
 
     assert!(display.contains("llama-server"));
 }
+
+// ── Context window reporting (parse_metrics_text / parse_slots_json) ──
+
+use llm_manager::backend::server::{parse_metrics_text, parse_slots_json};
+
+/// `kv_cache_usage_ratio` must be applied regardless of its position in the
+/// exposition: computing it inline dropped it whenever the ratio line came
+/// before the context-size line.
+#[test]
+fn kv_cache_ratio_is_order_independent() {
+    let ratio_first = "llamacpp:kv_cache_usage_ratio 0.25\nllamacpp:n_ctx 32768\n";
+    let ratio_last = "llamacpp:n_ctx 32768\nllamacpp:kv_cache_usage_ratio 0.25\n";
+    assert_eq!(parse_metrics_text(ratio_first).ctx_used, 8192);
+    assert_eq!(parse_metrics_text(ratio_last).ctx_used, 8192);
+    assert_eq!(parse_metrics_text(ratio_first).ctx_max, 32768);
+}
+
+/// An explicit used-tokens gauge wins over the ratio.
+#[test]
+fn kv_cache_tokens_gauge_is_parsed() {
+    let modern = "llamacpp:kv_cache_tokens 2048\nllamacpp:n_ctx 32768\n";
+    assert_eq!(parse_metrics_text(modern).ctx_used, 2048);
+
+    let legacy = "llama_kv_cache_tokens_used 1234\nllama_kv_cache_tokens_total 32768\n";
+    let m = parse_metrics_text(legacy);
+    assert_eq!(m.ctx_used, 1234);
+    assert_eq!(m.ctx_max, 32768);
+}
+
+/// `n_tokens_max` is a high-watermark counter, not the context window.
+#[test]
+fn n_tokens_max_is_not_the_context_window() {
+    let m = parse_metrics_text("llamacpp:n_tokens_max 4096\n");
+    assert_eq!(m.ctx_max, 0, "high watermark must not be reported as ctx_max");
+}
+
+/// /slots: one slot, mid-generation.
+#[test]
+fn parse_slots_single_slot() {
+    let json = serde_json::json!([{
+        "id": 0,
+        "n_ctx": 40960,
+        "is_processing": true,
+        "n_prompt_tokens": 1200,
+        "next_token": { "n_decoded": 300 }
+    }]);
+    let ctx = parse_slots_json(&json).expect("slots context");
+    assert_eq!(ctx.max, 40960);
+    assert_eq!(ctx.used, 1500);
+}
+
+/// /slots: sum across parallel slots, and tolerate `next_token` as an array.
+#[test]
+fn parse_slots_parallel_slots() {
+    let json = serde_json::json!([
+        { "id": 0, "n_ctx": 8192, "n_prompt_tokens": 400, "next_token": [{ "n_decoded": 100 }] },
+        { "id": 1, "n_ctx": 8192, "n_prompt_tokens": 50, "next_token": [{ "n_decoded": 0 }] }
+    ]);
+    let ctx = parse_slots_json(&json).expect("slots context");
+    assert_eq!(ctx.max, 16384);
+    assert_eq!(ctx.used, 550);
+}
+
+/// /slots: idle and unavailable shapes.
+#[test]
+fn parse_slots_edge_cases() {
+    // No task yet: window known, nothing used.
+    let idle = serde_json::json!([{ "id": 0, "n_ctx": 4096, "is_processing": false }]);
+    let ctx = parse_slots_json(&idle).expect("slots context");
+    assert_eq!((ctx.used, ctx.max), (0, 4096));
+
+    // Slots disabled (`--no-slots` -> 501/error body) or empty array.
+    assert!(parse_slots_json(&serde_json::json!([])).is_none());
+    assert!(parse_slots_json(&serde_json::json!({"error": "slots disabled"})).is_none());
+}

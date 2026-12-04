@@ -815,8 +815,10 @@ impl App {
     pub fn tick_metrics(&mut self) {
         if let Some(rx) = &mut self.server.metrics_rx {
             while let Ok(mut m) = rx.try_recv() {
-                // ctx_max uses the effective context length (context_length * rope_scale).
-                if self.server.spawned_context_length > 0 {
+                // ctx_max uses the effective context length (context_length * rope_scale)
+                // only when the poller had nothing better: /slots reports the real
+                // window of the running model, which wins over this snapshot.
+                if m.ctx_max == 0 && self.server.spawned_context_length > 0 {
                     m.ctx_max = self.server.spawned_context_length;
                 }
 
@@ -1047,6 +1049,9 @@ impl App {
                         // Fetch fresh metrics after a brief delay. The periodic poll runs every 5s
                         // and may have stale 0 values from during the loading phase.
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        // A model just (un)loaded: forget the cached /slots window so the
+                        // next poll reports this model's context size.
+                        crate::backend::server::clear_slot_cache();
                         if let Ok(mut fresh) =
                             crate::backend::server::get_metrics(&host, port, None, Some(pid)).await
                         {
@@ -1429,6 +1434,14 @@ impl App {
                 if should_use_model_vram {
                     m.gpu_mem_used = model_metrics.gpu_mem_used;
                 }
+            }
+            // Context occupancy: current llama-server builds export no KV-cache
+            // gauge on /metrics, so /slots is authoritative. It is also the only
+            // source that reflects the window of the model actually running in
+            // router mode. Falls back to the /metrics values with --no-slots.
+            if let Ok(slot) = crate::backend::server::get_slot_context(&host, port).await {
+                m.ctx_used = slot.used;
+                m.ctx_max = slot.max;
             }
             if metrics_tx.send(m).await.is_err() {
                 break;

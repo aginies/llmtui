@@ -793,6 +793,19 @@ async fn status(State(state): State<ApiState>) -> impl IntoResponse {
             .clone();
     }
 
+    // Live context occupancy. `/metrics` exposes no KV-cache gauge on current
+    // llama-server builds (and its `n_tokens_max` is a high-watermark counter,
+    // not the window), so `/slots` is the authoritative source: it reports the
+    // real per-slot `n_ctx` and how many tokens the slot currently holds.
+    // Log-parsed values are only a fallback for `--no-slots` servers.
+    let slot_ctx = if state.server_port == 0 {
+        None
+    } else {
+        crate::backend::server::get_slot_context(&state.server_host, state.server_port)
+            .await
+            .ok()
+    };
+
     let metrics_json = metrics.as_ref().map(|m| {
         let ctx_used = log_metrics.ctx_used.unwrap_or(m.ctx_used);
         let decoded_tokens = log_metrics.decoded_tokens.unwrap_or(m.decoded_tokens);
@@ -807,7 +820,13 @@ async fn status(State(state): State<ApiState>) -> impl IntoResponse {
             }
         };
         let gen_tps = stream_tps.or(log_metrics.gen_tps).unwrap_or(m.gen_tps);
-        let ctx_max = if state.effective_ctx > 0 { state.effective_ctx } else { m.ctx_max };
+        // Priority: live /slots > context length the proxy was started with
+        // (a snapshot, stale after a model switch in router mode) > /metrics.
+        let (ctx_used, ctx_max) = match slot_ctx {
+            Some(s) => (s.used, s.max),
+            None if state.effective_ctx > 0 => (ctx_used, state.effective_ctx),
+            None => (ctx_used, m.ctx_max),
+        };
         serde_json::json!({
             "tps": m.tps,
             "prompt_tps": m.prompt_tps,

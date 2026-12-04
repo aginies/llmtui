@@ -1754,16 +1754,17 @@ function startEditUserMessage(msg, msgIndex, msgDiv) {
   input.addEventListener('blur', () => finish(true));
 }
 
-function setMetric(id, val, hidden, colorClass) {
+function setMetric(id, val, hidden, colorClass, force) {
   const suffix = id.slice(2);
   const camel = suffix.charAt(0).toUpperCase() + suffix.slice(1);
   const el = DOM['m' + camel];
   const item = DOM['mi' + camel];
   // Once a metric item is shown, keep it visible to avoid flicker
-  // when values temporarily drop to 0 between generations.
-  if (hidden && !item.hidden) return;
+  // when values temporarily drop to 0 between generations. `force` opts out
+  // for metrics whose disappearance must not be hidden (context).
+  if (hidden && !item.hidden && !force) return;
   item.hidden = hidden;
-  if (!hidden) {
+  if (!hidden || force) {
     el.textContent = val;
     item.classList.toggle('warn', colorClass === 'warn');
     item.classList.toggle('crit', colorClass === 'crit');
@@ -1814,23 +1815,25 @@ function renderMetrics(m) {
   setMetric('m-dec', m.decoded_tokens > 0 ? m.decoded_tokens.toLocaleString() : '--', m.decoded_tokens <= 0);
   if (m.ctx_max > 0) {
     lastValidCtxMax = m.ctx_max;
-  } else if (lastValidCtxMax > 0) {
-    m.ctx_max = lastValidCtxMax;
-  }
-  const ctxOk = m.ctx_max > 0;
-  let ctxColor = '';
-  if (ctxOk && m.ctx_max > 0) {
-    const pct = m.ctx_used / m.ctx_max;
-    if (pct > 0.9) ctxColor = 'crit';
-    else if (pct > 0.7) ctxColor = 'warn';
   }
   if (m.ctx_used > 0) {
     lastValidCtxUsed = m.ctx_used;
-  } else if (lastValidCtxUsed > 0) {
-    m.ctx_used = lastValidCtxUsed;
+  }
+  // llama-server reports the occupancy live (via /api/status); a 0 only means
+  // "no request in flight", so fall back to the last non-zero value briefly.
+  const ctxMax = m.ctx_max > 0 ? m.ctx_max : lastValidCtxMax;
+  const ctxUsed = m.ctx_used > 0 ? m.ctx_used : lastValidCtxUsed;
+  const ctxOk = ctxMax > 0;
+  let ctxColor = '';
+  if (ctxOk) {
+    const pct = ctxUsed / ctxMax;
+    if (pct > 0.9) ctxColor = 'crit';
+    else if (pct > 0.7) ctxColor = 'warn';
   }
   const fmtCtx = (n) => n >= 1024 ? Math.round(n / 1024) + 'K' : n;
-  setMetric('m-ctx', ctxOk ? fmtCtx(m.ctx_used) + '/' + fmtCtx(m.ctx_max) : '--', !ctxOk, ctxColor);
+  // force: unlike the gauges, a lost context value must not stay frozen on
+  // screen — show '--' instead of a stale number.
+  setMetric('m-ctx', ctxOk ? fmtCtx(ctxUsed) + '/' + fmtCtx(ctxMax) : '--', !ctxOk, ctxColor, true);
   const progOk = m.prompt_progress > 0;
   let progColor = '';
   if (progOk && m.prompt_progress > 0) {
