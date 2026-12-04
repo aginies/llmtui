@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1a1b26">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="llm-manager">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>llm-manager Chat</title>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js" integrity="sha384-eEu5CTj3qGvu9PdJuS+YlkNi7d2XxQROAFYOr59zgObtlcux1ae1Il3u7jvdCSWu" crossorigin="anonymous"></script>
@@ -160,6 +167,44 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 .msg-bubble img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); }
 .msg-bubble kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; font-size: 0.9em; background: var(--panel2); }
 .msg-bubble ::selection { background: var(--accent); color: var(--bg); }
+/* External links: a subtle arrow, the sanitizer already opens them in a tab. */
+.msg-bubble a.ext-link::after { content: '\2197'; margin-left: 2px; font-size: 0.85em; color: var(--muted); }
+
+/* Diff fences: one line per row, tinted by its role. */
+.msg-bubble pre code.language-diff { display: block; }
+.msg-bubble .diff-line { display: block; margin: 0 -14px; padding: 0 14px; }
+.msg-bubble .diff-add { background: rgba(46, 160, 67, 0.18); }
+.msg-bubble .diff-del { background: rgba(248, 81, 73, 0.16); }
+.msg-bubble .diff-hunk { color: var(--accent); background: rgba(127, 127, 127, 0.12); }
+.msg-bubble .diff-meta { color: var(--muted); }
+
+/* Code wrap preference, toggled from the code bar. */
+.msg-bubble pre.code-wrap code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Footnotes. */
+.msg-bubble .fn-ref a { text-decoration: none; font-size: 0.78em; padding: 0 1px; }
+.msg-bubble .footnotes { margin: 1.1em 0 0; padding-top: 0.6em; border-top: 1px solid var(--border); font-size: 0.9em; color: var(--muted); }
+.msg-bubble .footnotes li { margin: 3px 0; scroll-margin-top: 16px; }
+.msg-bubble .footnotes li:target { color: var(--fg); }
+.msg-bubble .fn-back { margin-left: 4px; text-decoration: none; }
+
+/* Timestamps in the message header. */
+.msg-time { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Long conversations: skip the layout of off-screen turns (keeps scroll smooth). */
+.msg:not(.streaming) { content-visibility: auto; contain-intrinsic-size: auto 180px; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  #messages, #conv-list, html { scroll-behavior: auto !important; }
+}
+
+@media print {
+  .msg { content-visibility: visible !important; }
+}
+
 .msg-thinking { margin-bottom: 8px; border: 1px dashed var(--border); border-radius: 8px; background: var(--code-bg); width: 100%; }
 .msg-thinking summary { padding: 8px 12px; font-size: 0.82rem; color: var(--muted); cursor: pointer; user-select: none; list-style: none; }
 .msg-thinking summary::before { content: '\25b8'; margin-right: 6px; display: inline-block; transition: transform 0.15s; }
@@ -298,7 +343,8 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
     <span><button id="toggle-sidebar" title="Toggle sidebar"><span></span><span></span><span></span></button> <button id="autoscroll-toggle" title="Toggle auto-scroll">&#128279;</button> <span id="status-text">Connecting...</span></span>
     <span><button id="key-toggle" title="API key" style="display:none">&#128274;</button> <button id="lang-toggle" title="Language">EN</button> <button id="theme-toggle" title="Toggle theme">&#9680;</button></span>
   </div>
-  <div id="messages"></div>
+  <div id="messages" role="log" aria-live="off" aria-relevant="additions"></div>
+  <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="input-area">
     <div id="attach-row"></div>
     <div id="input-row">
@@ -361,6 +407,7 @@ const I18N = {
     'status.storage_full': 'Storage full \u2014 new messages not saved',
     'toggle.sidebar': 'Toggle sidebar',
     'toggle.theme': 'Toggle theme',
+    'toggle.autoscroll': 'Toggle auto-scroll',
     'attach.files': 'Attach files',
     'input.placeholder': 'Type message... Shift+Enter for a new line, $web to search, paste URLs to fetch',
     'send': 'Send',
@@ -387,6 +434,11 @@ const I18N = {
     'code.collapse': 'Collapse',
     'code.copy': 'Copy code',
     'code.text': 'text',
+    'code.wrap': 'Wrap',
+    'code.nowrap': 'No wrap',
+    'footnotes': 'Notes',
+    'footnotes.back': 'Back to the reference',
+    'reply.done': 'Reply complete',
     'copied': 'Copied!',
     'pdf': 'PDF',
     'open': 'Open',
@@ -419,6 +471,7 @@ const I18N = {
     'status.storage_full': 'Stockage plein \u2014 nouveaux messages non enregistr\u00e9s',
     'toggle.sidebar': 'Afficher/masquer le panneau lat\u00e9ral',
     'toggle.theme': 'Changer de th\u00e8me',
+    'toggle.autoscroll': 'Activer/d\u00e9sactiver le d\u00e9filement auto',
     'attach.files': 'Joindre des fichiers',
     'input.placeholder': 'Saisir un message... Maj+Entr\u00e9e pour sauter une ligne, $web pour rechercher, collez des URL',
     'send': 'Envoyer',
@@ -445,6 +498,11 @@ const I18N = {
     'code.collapse': 'R\u00e9duire',
     'code.copy': 'Copier le code',
     'code.text': 'texte',
+    'code.wrap': 'Retour à la ligne',
+    'code.nowrap': 'Sans retour',
+    'footnotes': 'Notes',
+    'footnotes.back': 'Revenir à l’appel',
+    'reply.done': 'Réponse terminée',
     'copied': 'Copi\u00e9 !',
     'pdf': 'PDF',
     'open': 'Ouvrir',
@@ -478,6 +536,7 @@ const I18N = {
     'status.storage_full': 'Memoria piena \u2014 nuovi messaggi non salvati',
     'toggle.sidebar': 'Mostra/nascondi barra laterale',
     'toggle.theme': 'Cambia tema',
+    'toggle.autoscroll': 'Attiva/disattiva scorrimento automatico',
     'attach.files': 'Allega file',
     'input.placeholder': 'Scrivi un messaggio... Shift+Invio per andare a capo, $web per cercare, incolla URL',
     'send': 'Invia',
@@ -504,6 +563,11 @@ const I18N = {
     'code.collapse': 'Riduci',
     'code.copy': 'Copia il codice',
     'code.text': 'testo',
+    'code.wrap': 'A capo',
+    'code.nowrap': 'Senza a capo',
+    'footnotes': 'Note',
+    'footnotes.back': 'Torna al richiamo',
+    'reply.done': 'Risposta completata',
     'copied': 'Copiato!',
     'pdf': 'PDF',
     'open': 'Apri',
@@ -609,8 +673,13 @@ function applyLang() {
   if (DOM.input) DOM.input.placeholder = t('input.placeholder');
   if (DOM.send) DOM.send.textContent = isStreaming ? t('stop') : t('send');
   if (DOM.toggleSidebar) DOM.toggleSidebar.title = t('toggle.sidebar');
+  if (DOM.toggleSidebar) DOM.toggleSidebar.setAttribute('aria-label', t('toggle.sidebar'));
   if (DOM.themeToggle) DOM.themeToggle.title = t('toggle.theme');
+  if (DOM.themeToggle) DOM.themeToggle.setAttribute('aria-label', t('toggle.theme'));
   if (DOM.attachBtn) DOM.attachBtn.title = t('attach.files');
+  if (DOM.attachBtn) DOM.attachBtn.setAttribute('aria-label', t('attach.files'));
+  if (DOM.autoscrollToggle) DOM.autoscrollToggle.setAttribute('aria-label', t('toggle.autoscroll'));
+  syncCodeWrapButtons();
   if (DOM.convSearch) DOM.convSearch.placeholder = t('search.placeholder');
   updateSelectBar();
   if (DOM.messages) DOM.messages.dataset.empty = t('empty.state');
@@ -1151,6 +1220,148 @@ function fmtDuration(sec) {
   return h > 0 ? h + ':' + mm + ':' + ss : mm + ':' + ss;
 }
 
+// ── Small post-processing helpers ───────────────────────────────
+
+// Local time of a message, e.g. "14:03".
+function fmtMsgTime(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString(currentLang, { hour: '2-digit', minute: '2-digit' });
+  } catch (e) { return ''; }
+}
+
+function msgTimeEl(ts) {
+  const label = fmtMsgTime(ts);
+  if (!label) return null;
+  const span = document.createElement('span');
+  span.className = 'msg-time';
+  span.textContent = label;
+  try { span.title = new Date(ts).toLocaleString(currentLang); } catch (e) { /* ignore */ }
+  return span;
+}
+
+// Announce to assistive tech without flooding it during the stream.
+function announce(text) {
+  const el = document.getElementById('sr-status');
+  if (!el || !text) return;
+  el.textContent = '';
+  setTimeout(() => { el.textContent = text; }, 30);
+}
+
+// Sanitizing strips target/rel, so external links are (re)wired here. In-page
+// anchors (#fn-1) must keep their default behaviour.
+function postProcessLinks(root) {
+  if (!root) return;
+  for (const a of root.querySelectorAll('a')) {
+    const href = a.getAttribute('href') || '';
+    if (!/^https?:\/\//i.test(href)) continue;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    let external = true;
+    try { external = new URL(href, window.location.href).origin !== window.location.origin; }
+    catch (e) { external = true; }
+    if (external) a.classList.add('ext-link');
+  }
+}
+
+// Diff fences get one element per line so +add / -del / @@hunk are coloured.
+// hljs output is dropped for these blocks: line-level colouring is what matters.
+function decorateDiffs(root) {
+  if (!root) return;
+  for (const code of root.querySelectorAll('code.language-diff, code.language-patch')) {
+    if (code.dataset.diffDone === '1') continue;
+    code.dataset.diffDone = '1';
+    const lines = (code.textContent || '').replace(/\n$/, '').split('\n');
+    code.textContent = '';
+    for (const line of lines) {
+      const kind = /^(\+\+\+|---)/.test(line) ? 'diff-meta'
+        : line.startsWith('@@') ? 'diff-hunk'
+        : line.startsWith('+') ? 'diff-add'
+        : line.startsWith('-') ? 'diff-del'
+        : 'diff-ctx';
+      const span = document.createElement('span');
+      span.className = 'diff-line ' + kind;
+      span.textContent = line.length > 0 ? line : ' ';
+      code.appendChild(span);
+      code.appendChild(document.createTextNode('\n'));
+    }
+  }
+}
+
+// GFM footnotes: `[^id]` references and `[^id]: text` definitions. marked does
+// not ship them, and post-processing the rendered DOM is fragile, so the
+// markdown is rewritten before parsing (fenced code is left untouched).
+function footnoteSlug(id) {
+  return String(id).replace(/[^A-Za-z0-9_-]+/g, '-');
+}
+
+function isFenceLine(line) {
+  return /^\s*(```|~~~)/.test(line);
+}
+
+function applyFootnotes(md) {
+  if (!md || md.indexOf('[^') < 0) return md;
+  const defs = new Map();
+  const kept = [];
+  let fence = false;
+  for (const line of String(md).split('\n')) {
+    if (isFenceLine(line)) fence = !fence;
+    const m = fence ? null : line.match(/^\[\^([^\]\s]+)\]:\s*(.*)$/);
+    if (m) { defs.set(m[1], m[2].trim()); continue; }
+    kept.push(line);
+  }
+  if (defs.size === 0) return md;
+
+  const order = [];
+  fence = false;
+  const body = kept.map((line) => {
+    if (isFenceLine(line)) { fence = !fence; return line; }
+    if (fence) return line;
+    return line.replace(/\[\^([^\]\s]+)\]/g, (all, id) => {
+      if (!defs.has(id)) return all;
+      let n = order.indexOf(id);
+      if (n < 0) { order.push(id); n = order.length - 1; }
+      const slug = footnoteSlug(id);
+      return '<sup class="fn-ref"><a href="#fn-' + slug + '" id="fnref-' + slug + '">' + (n + 1) + '</a></sup>';
+    });
+  }).join('\n');
+  if (order.length === 0) return md;
+
+  const items = order.map((id) => {
+    const slug = footnoteSlug(id);
+    return '<li id="fn-' + slug + '">' + escapeHtml(defs.get(id))
+      + ' <a class="fn-back" href="#fnref-' + slug + '" title="' + escapeHtml(t('footnotes.back')) + '">\u21a9</a></li>';
+  });
+  return body + '\n\n<ol class="footnotes" aria-label="' + escapeHtml(t('footnotes')) + '">' + items.join('') + '</ol>';
+}
+
+// Global (persisted) preference: soft-wrap code blocks instead of scrolling.
+const CODE_WRAP_KEY = 'llm-manager-codewrap';
+
+function codeWrapOn() {
+  try { return localStorage.getItem(CODE_WRAP_KEY) === '1'; } catch (e) { return false; }
+}
+
+function syncCodeWrapButtons() {
+  const on = codeWrapOn();
+  for (const btn of document.querySelectorAll('.code-wrap-btn')) {
+    btn.textContent = on ? t('code.nowrap') : t('code.wrap');
+    btn.title = on ? t('code.nowrap') : t('code.wrap');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+}
+
+function applyCodeWrapAll() {
+  const on = codeWrapOn();
+  for (const pre of document.querySelectorAll('.msg-bubble pre')) pre.classList.toggle('code-wrap', on);
+  syncCodeWrapButtons();
+}
+
+function toggleCodeWrap() {
+  try { localStorage.setItem(CODE_WRAP_KEY, codeWrapOn() ? '0' : '1'); } catch (e) { /* ignore */ }
+  applyCodeWrapAll();
+}
+
 function sanitizeHtml(html) {
   if (window.DOMPurify) {
     return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
@@ -1198,10 +1409,12 @@ function renderMarkdownLive(el, text) {
   if (!text) { el.textContent = ''; return; }
   if (window.marked) {
     try {
-      const safe = sanitizeHtml(marked.parse(text));
+      const safe = sanitizeHtml(marked.parse(applyFootnotes(text)));
       if (safe !== null) {
         el.innerHTML = safe;
+        decorateDiffs(el);
         decorateCodeBlocks(el);
+        postProcessLinks(el);
         return;
       }
     } catch (e) { /* fallback below */ }
@@ -1235,11 +1448,20 @@ function decorateCodeBlocks(root) {
     lang.textContent = codeLanguage(code) || t('code.text');
     bar.appendChild(lang);
 
+    // Wrapping is a global preference, remembered across reloads.
+    pre.classList.toggle('code-wrap', codeWrapOn());
+
     // Buttons live in their own group, right aligned, so a long label can never
     // squeeze the language tag or misalign the row.
     const actions = document.createElement('div');
     actions.className = 'code-actions';
     bar.appendChild(actions);
+
+    // Soft-wrap toggle: long lines scroll on desktop, wrap on phones.
+    const wrapBtn = document.createElement('button');
+    wrapBtn.className = 'code-wrap-btn';
+    wrapBtn.addEventListener('click', toggleCodeWrap);
+    actions.appendChild(wrapBtn);
 
     // Copy: the code itself, not the surrounding message.
     const copyBtn = document.createElement('button');
@@ -1277,11 +1499,13 @@ function decorateCodeBlocks(root) {
 
     pre.insertAdjacentElement('afterend', bar);
   }
+  syncCodeWrapButtons();
 }
 
 function renderMarkdown(el, text) {
   if (!text) { el.textContent = ''; return; }
-  
+
+  text = applyFootnotes(text);
   const extracted = extractMath(text);
   
   if (window.marked) {
@@ -1331,10 +1555,8 @@ function renderMarkdown(el, text) {
       block.dataset.hljs = '1';
     });
   }
-  el.querySelectorAll('a').forEach(a => {
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-  });
+  postProcessLinks(el);
+  decorateDiffs(el);
   decorateCodeBlocks(el);
 }
 
@@ -1393,7 +1615,7 @@ function getConvMessages() {
 
 function addMessage(role, content, reasoning) {
   if (!conversations[currentConvId]) return;
-  const msg = { role: role, content: content };
+  const msg = { role: role, content: content, ts: Date.now() };
   if (reasoning !== undefined) msg.reasoning = reasoning;
   conversations[currentConvId].messages.push(msg);
   // Incremental totals
@@ -1552,6 +1774,8 @@ function buildMsgEl(msg, msgIndex) {
   role.className = 'msg-role';
   role.textContent = msg.role === 'user' ? t('role.you') : t('role.assistant');
   header.appendChild(role);
+  const timeEl = msgTimeEl(msg.ts);
+  if (timeEl) header.appendChild(timeEl);
   if (msg.tokens || msg.elapsed) {
     const stats = document.createElement('span');
     stats.className = 'msg-stats';
@@ -1746,9 +1970,10 @@ function appendStreamingMessage(role, initialText) {
   div.appendChild(roleEl);
   div.appendChild(thinkingEl);
   div.appendChild(bodyEl);
+  div.classList.add('streaming');
   container.appendChild(div);
   scrollToBottom(container);
-  return { bodyEl: bodyEl, thinkingEl: thinkingEl, thinkingBody: thinkingBody, roleEl: roleEl, summary: summary };
+  return { div: div, bodyEl: bodyEl, thinkingEl: thinkingEl, thinkingBody: thinkingBody, roleEl: roleEl, summary: summary };
 }
 
 function removeStreamingClass(el) {
@@ -1758,6 +1983,7 @@ function removeStreamingClass(el) {
 function finalizeStreamingMessage(stream, content, reasoning, elapsed, tokenCount, isAbort, thinkingElapsed) {
   removeStreamingClass(stream.bodyEl);
   removeStreamingClass(stream.thinkingBody);
+  if (stream.div) stream.div.classList.remove('streaming');
 
   if (thinkingElapsed > 0) {
     stream.summary.textContent = t('thinking') + ' \u00b7 ' + fmtDuration(thinkingElapsed);
@@ -1774,6 +2000,14 @@ function finalizeStreamingMessage(stream, content, reasoning, elapsed, tokenCoun
   // Remove old stats if any
   const oldStats = stream.roleEl?.querySelector('.msg-stats');
   if (oldStats) oldStats.remove();
+
+  // Timestamp of the finished reply (the message object was created earlier).
+  if (stream.roleEl && !stream.roleEl.querySelector('.msg-time')) {
+    const msgs = getConvMessages();
+    const last = msgs[msgs.length - 1];
+    const timeEl = msgTimeEl(last && last.ts ? last.ts : Date.now());
+    if (timeEl) stream.roleEl.appendChild(timeEl);
+  }
 
   // Add stats to header
   if (statsText) {
@@ -1847,6 +2081,7 @@ function finalizeStreamingMessage(stream, content, reasoning, elapsed, tokenCoun
 
     stream.bodyEl.parentElement.appendChild(actions);
   }
+  if (!isAbort) announce(t('reply.done'));
 }
 
 function exportMsgToPdf(msg) {
@@ -1867,6 +2102,8 @@ function exportMsgToPdf(msg) {
   roleEl.className = 'pdf-role assistant';
   roleEl.textContent = t('role.assistant');
   msgDiv.appendChild(roleEl);
+  const timeEl = msgTimeEl(msg.ts);
+  if (timeEl) msgDiv.appendChild(timeEl);
   const bodyEl = document.createElement('div');
   bodyEl.className = 'pdf-body';
   const { fences, text } = extractHtmlFences(msg.content);
@@ -1941,7 +2178,7 @@ async function streamAssistantReply() {
     stream: true,
     stream_options: { include_usage: true }
   };
-  conv.messages.push({ role: 'assistant', content: '' });
+  conv.messages.push({ role: 'assistant', content: '', ts: Date.now() });
 
   abortCtrl = new AbortController();
 
@@ -2155,6 +2392,7 @@ function startEditUserMessage(msg, msgIndex, msgDiv) {  if (isStreaming) return;
     const newVal = input.value.trim();
     if (save && newVal && newVal !== originalContent) {
       msg.content = newVal;
+      msg.ts = Date.now();
       const conv = conversations[currentConvId];
       const msgs = conv.messages;
       for (let i = msgIndex + 1; i < msgs.length; i++) {
@@ -2405,6 +2643,9 @@ function applyTheme(theme) {
   document.body.dataset.theme = theme;
   localStorage.setItem('llm-manager-theme', theme);
   if (DOM.themeToggle) DOM.themeToggle.textContent = theme === 'light' ? '\u25d1' : '\u25d0';
+  // Keep the browser/PWA chrome in sync with the app background.
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.content = theme === 'light' ? '#f6f7fb' : '#1a1b26';
   const hljsLink = document.getElementById('hljs-theme');
   if (hljsLink) {
     if (theme === 'light') {
