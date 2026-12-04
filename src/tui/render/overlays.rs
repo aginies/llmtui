@@ -49,7 +49,6 @@ fn center_rect(area: Rect, w: u16, h: u16) -> Rect {
 struct Popup<'a> {
     area: Rect,
     block: Block<'a>,
-    padding: Padding,
 }
 
 impl<'a> Popup<'a> {
@@ -66,7 +65,6 @@ impl<'a> Popup<'a> {
         Self {
             area: center_rect(area, w, h),
             block,
-            padding: PADDING,
         }
     }
 
@@ -81,19 +79,14 @@ impl<'a> Popup<'a> {
         Self {
             area: center_rect(area, w, h),
             block,
-            padding: Padding::ZERO,
         }
     }
 
     /// Wrap an already-centered rect and a custom block (for renderers whose
-    /// border style or title differs from the standard). Pass the block's
-    /// padding so [`Popup::inner`] accounts for it.
-    fn from_parts(area: Rect, block: Block<'a>, padding: Padding) -> Self {
-        Self {
-            area,
-            block,
-            padding,
-        }
+    /// border style or title differs from the standard). The block's own
+    /// padding is honored by [`Popup::inner`].
+    fn from_parts(area: Rect, block: Block<'a>) -> Self {
+        Self { area, block }
     }
 
     /// Draw the frame: clear the area, then render the bordered block.
@@ -108,20 +101,10 @@ impl<'a> Popup<'a> {
     }
 
     /// The inner content area, inside the border and padding.
+    /// `Block::inner` already accounts for the block's own padding, so the
+    /// popup must not subtract it again.
     fn inner(&self) -> Rect {
-        let inner = self.block.inner(self.area);
-        Rect {
-            x: inner.x.saturating_add(self.padding.left),
-            y: inner.y.saturating_add(self.padding.top),
-            width: inner
-                .width
-                .saturating_sub(self.padding.left)
-                .saturating_sub(self.padding.right),
-            height: inner
-                .height
-                .saturating_sub(self.padding.top)
-                .saturating_sub(self.padding.bottom),
-        }
+        self.block.inner(self.area)
     }
 }
 
@@ -139,7 +122,7 @@ fn render_popup(
         .border_style(Style::default().fg(ACCENT))
         .border_type(border_type)
         .padding(PADDING);
-    let popup = Popup::from_parts(area, block, PADDING);
+    let popup = Popup::from_parts(area, block);
     popup.render_frame(f);
     let mut paragraph = Paragraph::new(lines);
     if wrap {
@@ -1365,7 +1348,7 @@ fn render_confirmation(
             },
         ))
         .border_type(BorderType::Double);
-    let popup = Popup::from_parts(popup_area, block, Padding::ZERO);
+    let popup = Popup::from_parts(popup_area, block);
     popup.render_frame(f);
     f.render_widget(
         Paragraph::new(lines)
@@ -2477,7 +2460,7 @@ fn render_rpc_manager(f: &mut Frame, area: Rect, app: &mut App) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
         .border_type(BorderType::Double);
-    let popup = Popup::from_parts(rpc_area, block, Padding::ZERO);
+    let popup = Popup::from_parts(rpc_area, block);
     popup.render_frame(f);
     f.render_widget(Paragraph::new(visible_lines), popup.inner());
     if worker_lines.len() > available_height as usize {
@@ -2505,7 +2488,7 @@ fn render_about_overlay(f: &mut Frame, area: Rect) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
         .border_type(BorderType::Double);
-    let popup = Popup::from_parts(about_area, block, Padding::ZERO);
+    let popup = Popup::from_parts(about_area, block);
     popup.render_frame(f);
     f.render_widget(
         Paragraph::new(about_lines).alignment(Alignment::Center),

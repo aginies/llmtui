@@ -787,3 +787,88 @@ fn extract_params_from_filename_non_ascii_no_panic() {
     );
     assert_eq!(params, "A3B");
 }
+
+// ── Backend picker windowing ────────────────────────────────────
+
+fn backend_picker_entries(custom: usize) -> Vec<(Backend, Option<String>)> {
+    let mut entries = vec![
+        (Backend::Cpu, None),
+        (Backend::Vulkan, None),
+        (Backend::Rocm, None),
+        (Backend::RocmLemonade, None),
+        (Backend::StrixHalo, None),
+    ];
+    for i in 0..custom {
+        entries.push((Backend::Custom, Some(format!("custom-backend-{:02}", i))));
+    }
+    entries
+}
+
+fn render_backend_picker_frame(
+    entries: &[(Backend, Option<String>)],
+    selected: usize,
+    width: u16,
+    height: u16,
+) -> (String, Vec<String>) {
+    let mut app = make_app();
+    app.ui.global_mode = GlobalMode::BackendPicker {
+        entries: entries.to_vec(),
+        selected,
+    };
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|f| render(f, &mut app)).unwrap();
+    let buffer = terminal.backend_mut().buffer();
+    let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
+    let rows: Vec<String> = (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .collect();
+    (text, rows)
+}
+
+/// Regression: `Popup::inner` subtracted the block padding a second time, so
+/// every scrollable picker lost its last 2 rows — the tail of the window was
+/// drawn nowhere and the list appeared truncated at the bottom.
+#[test]
+fn backend_picker_last_entries_are_visible() {
+    let entries = backend_picker_entries(15); // 20 entries, more than one screen
+    let (text, _) = render_backend_picker_frame(&entries, entries.len() - 1, 100, 24);
+
+    assert!(
+        text.contains("custom-backend-14"),
+        "last backend entry must be rendered when it is selected"
+    );
+    assert!(
+        text.contains("custom-backend-13"),
+        "second to last entry must be rendered too (window tail was clipped)"
+    );
+}
+
+/// The popup must not change height while the selection moves through it.
+#[test]
+fn backend_picker_height_is_stable_while_scrolling() {
+    let entries = backend_picker_entries(15);
+    let mut heights = Vec::new();
+    for selected in 0..entries.len() {
+        let (_, rows) = render_backend_picker_frame(&entries, selected, 100, 24);
+        let top = rows
+            .iter()
+            .position(|r| r.contains('╭'))
+            .expect("popup top border");
+        let bottom = rows
+            .iter()
+            .rposition(|r| r.contains('╰'))
+            .expect("popup bottom border");
+        heights.push(bottom - top + 1);
+    }
+    assert!(
+        heights.windows(2).all(|w| w[0] == w[1]),
+        "popup height changed while scrolling: {:?}",
+        heights
+    );
+}
