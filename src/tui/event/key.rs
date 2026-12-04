@@ -663,41 +663,26 @@ pub async fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) {
         return;
     }
 
-    // Global shortcuts
+    // Global shortcut: Ctrl+S saves the model settings — nothing else.
+    // (Sorting is on plain 'S', see below.)
     if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
-        // Ctrl+S: sort in search mode (takes priority over save)
-        if matches!(app.models_mode, ModelsMode::Search { .. }) {
-            if let ModelsMode::Search {
-                sort_by, results, ..
-            } = &mut app.models_mode
-            {
-                *sort_by = sort_by.next();
-                results.sort_by(|a, b| match sort_by {
-                    SearchSort::Downloads => b.downloads.cmp(&a.downloads),
-                    SearchSort::Likes => b.likes.cmp(&a.likes),
-                    SearchSort::Trending => b.trending_score.cmp(&a.trending_score),
-                    SearchSort::CreatedAt => {
-                        let a_date = a.created_at.as_deref().unwrap_or("");
-                        let b_date = b.created_at.as_deref().unwrap_or("");
-                        b_date.cmp(a_date)
-                    }
-                    SearchSort::Relevance => std::cmp::Ordering::Equal,
-                });
-                if !results.is_empty() {
-                    app.search.search_results_idx = Some(0);
-                } else {
-                    app.search.search_results_idx = None;
-                }
-            }
-            app.invalidate_list_caches();
-            return;
-        }
-        // List mode sort
-        else if let ModelsMode::List { sort_by } = &mut app.models_mode {
-            *sort_by = sort_by.next();
-            app.invalidate_list_caches();
-        }
         app.save_current_settings();
+        return;
+    }
+
+    // 'S' (Shift+S): cycle the sort order of the HuggingFace search results or
+    // of the local model list. Restricted to the Models panel and skipped while
+    // the local filter is being typed, so it never swallows a literal 'S'.
+    // (Search mode normally dispatches earlier, in `handle_search_key`.)
+    if key.code == KeyCode::Char('S')
+        && !key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+        && !app.search.filtering_local
+        && (matches!(app.models_mode, ModelsMode::Search { .. })
+            || (matches!(app.models_mode, ModelsMode::List { .. })
+                && app.ui.active_panel == ActivePanel::Models))
+    {
+        cycle_sort(app);
         return;
     }
 
@@ -716,6 +701,37 @@ pub async fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) {
 }
 
 // ── Extracted overlay handlers (used by overlay module) ─────────
+
+/// Cycle the sort order: search-result sort in `ModelsMode::Search`,
+/// local list sort in `ModelsMode::List`. Shared by the 'S' shortcut and
+/// the command palette.
+pub fn cycle_sort(app: &mut App) {
+    match &mut app.models_mode {
+        ModelsMode::Search {
+            sort_by, results, ..
+        } => {
+            *sort_by = sort_by.next();
+            results.sort_by(|a, b| match sort_by {
+                SearchSort::Downloads => b.downloads.cmp(&a.downloads),
+                SearchSort::Likes => b.likes.cmp(&a.likes),
+                SearchSort::Trending => b.trending_score.cmp(&a.trending_score),
+                SearchSort::CreatedAt => {
+                    let a_date = a.created_at.as_deref().unwrap_or("");
+                    let b_date = b.created_at.as_deref().unwrap_or("");
+                    b_date.cmp(a_date)
+                }
+                SearchSort::Relevance => std::cmp::Ordering::Equal,
+            });
+            app.search.search_results_idx = if results.is_empty() { None } else { Some(0) };
+            app.invalidate_list_caches();
+        }
+        ModelsMode::List { sort_by } => {
+            *sort_by = sort_by.next();
+            app.invalidate_list_caches();
+        }
+        _ => {}
+    }
+}
 
 pub(super) fn handle_prompt_picker_key(app: &mut App, key: crossterm::event::KeyEvent) {
     if let GlobalMode::PromptPicker {
@@ -1354,29 +1370,12 @@ async fn handle_search_key(app: &mut App, key: crossterm::event::KeyEvent) {
             }
             return;
         }
-        KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            if let ModelsMode::Search {
-                sort_by, results, ..
-            } = &mut app.models_mode
-            {
-                *sort_by = sort_by.next();
-                results.sort_by(|a, b| match sort_by {
-                    SearchSort::Downloads => b.downloads.cmp(&a.downloads),
-                    SearchSort::Likes => b.likes.cmp(&a.likes),
-                    SearchSort::Trending => b.trending_score.cmp(&a.trending_score),
-                    SearchSort::CreatedAt => {
-                        let a_date = a.created_at.as_deref().unwrap_or("");
-                        let b_date = b.created_at.as_deref().unwrap_or("");
-                        b_date.cmp(a_date)
-                    }
-                    SearchSort::Relevance => std::cmp::Ordering::Equal,
-                });
-                if !results.is_empty() {
-                    app.search.search_results_idx = Some(0);
-                } else {
-                    app.search.search_results_idx = None;
-                }
-            }
+        // 'S' (Shift+S): cycle the search-result sort order (Ctrl+S saves).
+        KeyCode::Char('S')
+            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT) =>
+        {
+            cycle_sort(app);
             return;
         }
         KeyCode::Char('B') if key.modifiers.contains(KeyModifiers::CONTROL) => {

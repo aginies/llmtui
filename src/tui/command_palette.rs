@@ -223,8 +223,8 @@ pub fn available_actions(app: &App) -> Vec<PaletteEntry> {
         entries.push(PaletteEntry {
             action: PaletteAction::CycleSort,
             name_key: "palette.action.cycle_sort",
-            shortcut: "Ctrl+S",
-            keywords: "sort order relevance downloads likes",
+            shortcut: "S",
+            keywords: "sort order cycle name status params quant context architecture relevance downloads likes",
         });
     }
     entries.push(PaletteEntry {
@@ -524,32 +524,7 @@ pub async fn execute_action(app: &mut App, action: PaletteAction) {
             app.save_current_settings();
         }
         PaletteAction::CycleSort => {
-            if let ModelsMode::Search {
-                sort_by, results, ..
-            } = &mut app.models_mode
-            {
-                *sort_by = sort_by.next();
-                results.sort_by(|a, b| match sort_by {
-                    SearchSort::Downloads => b.downloads.cmp(&a.downloads),
-                    SearchSort::Likes => b.likes.cmp(&a.likes),
-                    SearchSort::Trending => b.trending_score.cmp(&a.trending_score),
-                    SearchSort::CreatedAt => {
-                        let a_date = a.created_at.as_deref().unwrap_or("");
-                        let b_date = b.created_at.as_deref().unwrap_or("");
-                        b_date.cmp(a_date)
-                    }
-                    SearchSort::Relevance => std::cmp::Ordering::Equal,
-                });
-                if !results.is_empty() {
-                    app.search.search_results_idx = Some(0);
-                } else {
-                    app.search.search_results_idx = None;
-                }
-                app.invalidate_list_caches();
-            } else if let ModelsMode::List { sort_by } = &mut app.models_mode {
-                *sort_by = sort_by.next();
-                app.invalidate_list_caches();
-            }
+            crate::tui::event::cycle_sort(app);
         }
         PaletteAction::ReloadModels => {
             app.reload_models();

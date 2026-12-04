@@ -1013,7 +1013,7 @@ async fn test_search_sort_cycles() {
         has_more: true,
     };
     app.ui.active_panel = ActivePanel::Models;
-    let key = make_key_with_mod(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let key = make_key_with_mod(KeyCode::Char('S'), KeyModifiers::SHIFT);
     handle_key(&mut app, key).await;
     if let ModelsMode::Search {
         sort_by, results, ..
@@ -1924,6 +1924,38 @@ async fn test_ctrl_s_saves_settings() {
     app.settings.context_length = 4096;
     let key = make_key_with_mod(KeyCode::Char('s'), KeyModifiers::CONTROL);
     handle_key(&mut app, key).await;
+}
+
+#[tokio::test]
+async fn test_ctrl_s_does_not_change_list_sort() {
+    let mut app = make_app();
+    app.models_mode = ModelsMode::List {
+        sort_by: ListSort::Name,
+    };
+    app.ui.active_panel = ActivePanel::Models;
+    let key = make_key_with_mod(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    handle_key(&mut app, key).await;
+    if let ModelsMode::List { sort_by } = &app.models_mode {
+        assert_eq!(*sort_by, ListSort::Name);
+    } else {
+        panic!("expected List mode");
+    }
+}
+
+#[tokio::test]
+async fn test_shift_s_cycles_list_sort() {
+    let mut app = make_app();
+    app.models_mode = ModelsMode::List {
+        sort_by: ListSort::Name,
+    };
+    app.ui.active_panel = ActivePanel::Models;
+    let key = make_key_with_mod(KeyCode::Char('S'), KeyModifiers::SHIFT);
+    handle_key(&mut app, key).await;
+    if let ModelsMode::List { sort_by } = &app.models_mode {
+        assert_eq!(*sort_by, ListSort::Status);
+    } else {
+        panic!("expected List mode");
+    }
 }
 
 // ── Log expanded in normal mode ─────────────────────────────────

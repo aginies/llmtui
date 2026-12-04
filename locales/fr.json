@@ -786,7 +786,7 @@
   "onboarding.step1.keys": "`^F1` Panneau modèles · Découverte automatique · Plusieurs répertoires pris en charge · `^G` Aide nommage GGUF",
   "onboarding.step2.title": "Recherche et téléchargement",
   "onboarding.step2.description": "Appuyez sur '/' pour rechercher des modèles GGUF sur HuggingFace. Parcourez les résultats, consultez le README et sélectionnez un modèle pour voir les fichiers GGUF disponibles. Choisissez une variante (Q4_K_M est un bon choix équilibre qualité/vitesse) et téléchargez-la.",
-  "onboarding.step2.keys": "`/` Rechercher HuggingFace · `^S` Trier · `->` Voir README · `↵` Fichiers GGUF",
+  "onboarding.step2.keys": "`/` Rechercher HuggingFace · `S` Trier · `->` Voir README · `↵` Fichiers GGUF",
   "onboarding.step3.title": "Paramètres du serveur",
   "onboarding.step3.description": "Configurez le serveur llama.cpp : Host (adresse de liaison), Backend (CPU/Vulkan/CUDA/ROCm), Threads et Threads Batch (parallelisme), Mode (Normal/Router/Bench/BenchTune), Point de terminaison API (API compatible OpenAI), Dashboard (tableau de bord WebSocket), Travailleurs RPC (multi-GPU), Recherche Web (intégration SearXNG) et Langue. Appuyez sur Entrée sur un champ pour ouvrir son sélecteur ou faire défiler les valeurs.",
   "onboarding.step3.keys": "`j/k` Naviguer · `↵` Ouvrir sélecteur / faire défiler · `←/→` Ajuster threads · `h/l` Ajuster threads",

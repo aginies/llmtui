@@ -41,7 +41,7 @@ impl App {
                     )),
                 ]),
                 Line::from(vec![
-                    Span::styled("^S", y),
+                    Span::styled("S", y),
                     Span::raw(format!(
                         "  {}",
                         crate::t!("panel.help.models.cycle_list_sort")
