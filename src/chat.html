@@ -1227,11 +1227,15 @@ function fmtDuration(sec) {
 
 // ── Small post-processing helpers ───────────────────────────────
 
-// Local time of a message, e.g. "14:03".
+// Local time of a message, e.g. "14:03". Always 24-hour, whatever the locale.
+// hourCycle h23 (not hour12:false) so midnight is 00:00 and never 24:00.
+const TIME_OPTS = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+const DATETIME_OPTS = { hourCycle: 'h23' };
+
 function fmtMsgTime(ts) {
   if (!ts) return '';
   try {
-    return new Date(ts).toLocaleTimeString(currentLang, { hour: '2-digit', minute: '2-digit' });
+    return new Date(ts).toLocaleTimeString(currentLang, TIME_OPTS);
   } catch (e) { return ''; }
 }
 
@@ -1241,7 +1245,7 @@ function msgTimeEl(ts) {
   const span = document.createElement('span');
   span.className = 'msg-time';
   span.textContent = label;
-  try { span.title = new Date(ts).toLocaleString(currentLang); } catch (e) { /* ignore */ }
+  try { span.title = new Date(ts).toLocaleString(currentLang, DATETIME_OPTS); } catch (e) { /* ignore */ }
   return span;
 }
 
@@ -2153,7 +2157,7 @@ function exportMsgToPdf(msg) {
   overlay.appendChild(title);
   const meta = document.createElement('div');
   meta.className = 'pdf-meta';
-  meta.textContent = t('exported') + ': ' + new Date().toLocaleString() + (modelName ? ' | ' + t('model.label') + ': ' + modelName : '');
+  meta.textContent = t('exported') + ': ' + new Date().toLocaleString(currentLang, DATETIME_OPTS) + (modelName ? ' | ' + t('model.label') + ': ' + modelName : '');
   overlay.appendChild(meta);
   const msgDiv = document.createElement('div');
   msgDiv.className = 'pdf-msg';
