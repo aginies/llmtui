@@ -112,11 +112,16 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 .msg.assistant .msg-bubble { background: var(--asst-bubble); border: 1px solid var(--asst-border); border-left: 3px solid var(--purple); color: var(--fg); }
 .msg-bubble p { margin: 0 0 9px; }
 .msg-bubble p:last-child { margin-bottom: 0; }
-.msg-bubble pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: 10px 0; font-size: 0.92rem; position: relative; }
-.code-copy-btn { position: absolute; top: 8px; right: 8px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted); font-size: 0.7rem; padding: 3px 8px; border-radius: 4px; cursor: pointer; font-family: inherit; opacity: 0; transition: opacity 0.12s; }
-pre:hover .code-copy-btn { opacity: 1; }
-.code-copy-btn:hover { color: var(--fg); border-color: var(--accent); }
-.code-copy-btn.copied { color: var(--green); border-color: var(--green); opacity: 1; }
+.msg-bubble pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow: auto; max-height: 420px; margin: 10px 0; font-size: 0.92rem; position: relative; }
+.msg-bubble pre.code-open { max-height: none; }
+.code-toggle { display: block; width: 100%; margin: -4px 0 12px; padding: 4px 10px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-family: inherit; font-size: 0.75rem; cursor: pointer; text-align: center; transition: color 0.12s, border-color 0.12s, background 0.12s; }
+.code-toggle:hover { color: var(--accent); border-color: var(--accent); background: var(--hover); }
+.code-bar { display: flex; align-items: center; gap: 8px; margin: -10px 0 12px; padding: 4px 8px; background: var(--panel2); border: 1px solid var(--border); border-top: none; border-radius: 0 0 10px 10px; }
+.msg-bubble pre:has(+ .code-bar) { border-radius: 10px 10px 0 0; margin-bottom: 0; }
+.code-bar .code-lang { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-right: auto; }
+.code-bar button { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-family: inherit; font-size: 0.72rem; padding: 2px 8px; cursor: pointer; transition: color 0.12s, border-color 0.12s; white-space: nowrap; }
+.code-bar button:hover { color: var(--accent); border-color: var(--accent); }
+.code-bar button.copied { color: var(--green); border-color: var(--green); }
 .msg-bubble pre code { background: none; padding: 0; display: block; word-break: normal; overflow-wrap: normal; white-space: pre; }
 .msg-bubble code { background: var(--code-bg); border-radius: 4px; padding: 2px 6px; font-size: 0.9em; color: var(--green); word-break: break-all; }
 .msg-bubble ul, .msg-bubble ol { margin: 7px 0 7px 22px; }
@@ -231,7 +236,8 @@ pre:hover .code-copy-btn { opacity: 1; }
   #toggle-sidebar, #theme-toggle, #lang-toggle, #autoscroll-toggle, #key-toggle { min-width: 32px; min-height: 32px; }
   #jump-bottom { width: 40px; height: 40px; bottom: 10px; right: 10px; position: fixed; }
   .msg-action-btn { padding: 6px 10px; font-size: 0.8rem; }
-  .code-copy-btn { padding: 4px 9px; font-size: 0.75rem; }
+  .code-bar { padding: 3px 6px; gap: 6px; }
+  .code-bar button { padding: 3px 7px; font-size: 0.7rem; }
   .conv-del { opacity: 1; padding: 4px 8px; font-size: 1.2rem; }
   #sidebar-resizer { display: none; }
 }
@@ -345,6 +351,10 @@ const I18N = {
     'role.assistant': 'Assistant',
     'thinking': 'Thinking',
     'copy': 'Copy',
+    'code.show_all': 'Show all ({n} lines)',
+    'code.collapse': 'Collapse',
+    'code.copy': 'Copy code',
+    'code.text': 'text',
     'copied': 'Copied!',
     'pdf': 'PDF',
     'open': 'Open',
@@ -399,6 +409,10 @@ const I18N = {
     'role.assistant': 'Assistant',
     'thinking': 'R\u00e9flexion',
     'copy': 'Copier',
+    'code.show_all': 'Afficher tout ({n} lignes)',
+    'code.collapse': 'R\u00e9duire',
+    'code.copy': 'Copier le code',
+    'code.text': 'texte',
     'copied': 'Copi\u00e9 !',
     'pdf': 'PDF',
     'open': 'Ouvrir',
@@ -454,6 +468,10 @@ const I18N = {
     'role.assistant': 'Assistente',
     'thinking': 'Pensando',
     'copy': 'Copia',
+    'code.show_all': 'Mostra tutto ({n} righe)',
+    'code.collapse': 'Riduci',
+    'code.copy': 'Copia il codice',
+    'code.text': 'testo',
     'copied': 'Copiato!',
     'pdf': 'PDF',
     'open': 'Apri',
@@ -1151,11 +1169,76 @@ function renderMarkdownLive(el, text) {
       const safe = sanitizeHtml(marked.parse(text));
       if (safe !== null) {
         el.innerHTML = safe;
+        decorateCodeBlocks(el);
         return;
       }
     } catch (e) { /* fallback below */ }
   }
   el.textContent = text;
+}
+
+// ── Code blocks ─────────────────────────────────────────────────
+// Every block gets a footer bar with its language and a "copy code" button
+// (which copies the block source alone, without the markdown fences). Blocks
+// taller than the CSS cap also get a toggle to unfold them completely.
+const CODE_MAX_LINES = 24;
+
+function codeLanguage(code) {
+  const cls = (code.className || '').split(/\s+/).find((c) => c.startsWith('language-'));
+  return cls ? cls.slice('language-'.length) : '';
+}
+
+function decorateCodeBlocks(root) {
+  if (!root) return;
+  for (const pre of root.querySelectorAll('pre')) {
+    if (pre.dataset.codeDecorated === '1') continue;
+    pre.dataset.codeDecorated = '1';
+    const code = pre.querySelector('code') || pre;
+    const lines = (code.textContent || '').split('\n').length;
+
+    const bar = document.createElement('div');
+    bar.className = 'code-bar';
+    const lang = document.createElement('span');
+    lang.className = 'code-lang';
+    lang.textContent = codeLanguage(code) || t('code.text');
+    bar.appendChild(lang);
+
+    // Copy: the code itself, not the surrounding message.
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'code-copy';
+    copyBtn.textContent = t('code.copy');
+    copyBtn.title = t('code.copy');
+    copyBtn.addEventListener('click', () => {
+      const src = code.textContent || '';
+      navigator.clipboard.writeText(src).then(() => {
+        copyBtn.textContent = t('copied');
+        copyBtn.classList.add('copied');
+        setTimeout(() => {
+          copyBtn.textContent = t('code.copy');
+          copyBtn.classList.remove('copied');
+        }, 1500);
+      });
+    });
+    bar.appendChild(copyBtn);
+
+    // Unfold, for blocks longer than the cap.
+    if (lines > CODE_MAX_LINES) {
+      const toggle = document.createElement('button');
+      toggle.className = 'code-toggle';
+      const setLabel = (open) => {
+        toggle.textContent = open ? t('code.collapse') : tf('code.show_all', lines);
+      };
+      setLabel(false);
+      toggle.addEventListener('click', () => {
+        const open = !pre.classList.contains('code-open');
+        pre.classList.toggle('code-open', open);
+        setLabel(open);
+      });
+      bar.appendChild(toggle);
+    }
+
+    pre.insertAdjacentElement('afterend', bar);
+  }
 }
 
 function renderMarkdown(el, text) {
@@ -1210,25 +1293,11 @@ function renderMarkdown(el, text) {
       block.dataset.hljs = '1';
     });
   }
-  el.querySelectorAll('pre').forEach(pre => {
-    if (pre.querySelector('.code-copy-btn')) return;
-    const btn = document.createElement('button');
-    btn.className = 'code-copy-btn';
-    btn.textContent = t('copy');
-    btn.addEventListener('click', () => {
-      const code = pre.querySelector('code');
-      navigator.clipboard.writeText(code ? code.textContent : pre.textContent).then(() => {
-        btn.textContent = t('copied');
-        btn.classList.add('copied');
-        setTimeout(() => { btn.textContent = t('copy'); btn.classList.remove('copied'); }, 1500);
-      });
-    });
-    pre.appendChild(btn);
-  });
   el.querySelectorAll('a').forEach(a => {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
   });
+  decorateCodeBlocks(el);
 }
 
 window.addEventListener('beforeunload', (e) => {
@@ -1491,6 +1560,7 @@ function buildMsgEl(msg, msgIndex) {
         code.dataset.hljs = '1';
       }
     }
+    decorateCodeBlocks(body);
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
     const copyBtn = document.createElement('button');
@@ -1691,6 +1761,7 @@ function finalizeStreamingMessage(stream, content, reasoning, elapsed, tokenCoun
       hljs.highlightElement(code);
       code.dataset.hljs = '1';
     }
+    decorateCodeBlocks(stream.bodyEl);
   }
 
   // Add actions for assistant messages
@@ -1763,7 +1834,7 @@ function exportMsgToPdf(msg) {
   const { fences, text } = extractHtmlFences(msg.content);
   if (text.trim()) {
     renderMarkdown(bodyEl, text);
-    bodyEl.querySelectorAll('.code-copy-btn').forEach(b => b.remove());
+    bodyEl.querySelectorAll('.code-bar').forEach(b => b.remove());
   }
   if (fences.length > 0) {
     const pre = document.createElement('pre');
