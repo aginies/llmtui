@@ -172,12 +172,12 @@ pre:hover .code-copy-btn { opacity: 1; }
 .attach-chip .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach-chip .chip-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 0.9rem; padding: 0 2px; line-height: 1; }
 .attach-chip .chip-del:hover { color: var(--crit); }
-#input-row { display: flex; gap: 9px; align-items: center; background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; padding: 4px; transition: border-color 0.15s, box-shadow 0.15s; }
+#input-row { display: flex; gap: 9px; align-items: flex-end; background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; padding: 4px; transition: border-color 0.15s, box-shadow 0.15s; }
 #input-row:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
 #input-area.dragover #input-row { border-color: var(--accent); background: var(--hover); }
 #attach-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.1rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s; }
 #attach-btn:hover { color: var(--accent); background: var(--hover); }
-#input { flex: 1; padding: 10px 12px; background: none; border: none; color: var(--fg); font-family: inherit; font-size: 1.0rem; outline: none; }
+#input { flex: 1; padding: 10px 12px; background: none; border: none; color: var(--fg); font-family: inherit; font-size: 1.0rem; line-height: 1.45; outline: none; resize: none; overflow-y: hidden; min-height: 24px; max-height: 40vh; }
 #input::placeholder { color: var(--muted); }
 #send { padding: 10px 22px; background: var(--accent); border: none; color: #fff; cursor: pointer; font-weight: bold; border-radius: 8px; font-size: 0.95rem; font-family: inherit; transition: filter 0.12s, transform 0.12s; }
 #send:hover { filter: brightness(1.1); transform: translateY(-1px); }
@@ -221,7 +221,7 @@ pre:hover .code-copy-btn { opacity: 1; }
   .msg-actions { opacity: 1; }
   #input-area { padding: 10px; gap: 6px; }
   #input-row { border-radius: 10px; padding: 3px; }
-  #input { padding: 10px 12px; font-size: 1.0rem; }
+  #input { padding: 10px 12px; font-size: 1.0rem; max-height: 30vh; }
   #send { padding: 10px 16px; }
   #attach-btn { width: 34px; height: 34px; padding: 6px; }
   #metrics-bar { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; padding: 5px 8px; scrollbar-width: none; }
@@ -265,7 +265,7 @@ pre:hover .code-copy-btn { opacity: 1; }
     <div id="input-row">
       <button id="attach-btn" title="Attach files">&#128206;</button>
       <input type="file" id="file-input" multiple hidden />
-      <input id="input" placeholder="Type message... Use $web for search, paste URLs to fetch" autocomplete="off" />
+      <textarea id="input" rows="1" placeholder="Type message... Shift+Enter for a new line, $web to search" autocomplete="off" autocapitalize="sentences" spellcheck="false"></textarea>
       <button id="send">Send</button>
     </div>
   </div>
@@ -304,9 +304,13 @@ if (new URLSearchParams(window.location.search).get('key')) {
   history.replaceState(null, '', window.location.pathname);
 }
 const STORAGE_KEY = 'llm-manager-conversations';
+const DRAFTS_KEY = 'llm-manager-drafts';
 const LANG_KEY = 'llm-manager-lang';
 const AUTOSCROLL_KEY = 'llm-manager-autoscroll';
 let autoScroll = localStorage.getItem(AUTOSCROLL_KEY) !== 'false';
+// Unsent input text, per conversation id ({ convId: text }).
+let drafts = {};
+let draftTimer = null;
 
 const I18N = {
   en: {
@@ -319,7 +323,7 @@ const I18N = {
     'toggle.sidebar': 'Toggle sidebar',
     'toggle.theme': 'Toggle theme',
     'attach.files': 'Attach files',
-    'input.placeholder': 'Type message... Use $web for search, paste URLs to fetch',
+    'input.placeholder': 'Type message... Shift+Enter for a new line, $web to search, paste URLs to fetch',
     'send': 'Send',
     'stop': 'Stop',
     'model': 'Model',
@@ -373,7 +377,7 @@ const I18N = {
     'toggle.sidebar': 'Afficher/masquer le panneau lat\u00e9ral',
     'toggle.theme': 'Changer de th\u00e8me',
     'attach.files': 'Joindre des fichiers',
-    'input.placeholder': 'Saisir un message... Utilisez $web pour rechercher, collez des URL pour les fetch',
+    'input.placeholder': 'Saisir un message... Maj+Entr\u00e9e pour sauter une ligne, $web pour rechercher, collez des URL',
     'send': 'Envoyer',
     'stop': 'Arr\u00eater',
     'model': 'Mod\u00e8le',
@@ -428,7 +432,7 @@ const I18N = {
     'toggle.sidebar': 'Mostra/nascondi barra laterale',
     'toggle.theme': 'Cambia tema',
     'attach.files': 'Allega file',
-    'input.placeholder': 'Scrivi un messaggio... Usa $web per cercare, incolla URL per fetch',
+    'input.placeholder': 'Scrivi un messaggio... Shift+Invio per andare a capo, $web per cercare, incolla URL',
     'send': 'Invia',
     'stop': 'Ferma',
     'model': 'Modello',
@@ -647,6 +651,7 @@ function deleteConversation(id) {
   if (!confirm(t('delete.confirm'))) return;
   delete conversations[id];
   selectedConvs.delete(id);
+  dropDraft(id);
   saveConversations();
   if (id === currentConvId) {
     switchToMostRecentConversation();
@@ -709,6 +714,7 @@ function deleteSelectedConversations() {
   for (const id of deletable) {
     delete conversations[id];
     selectedConvs.delete(id);
+    dropDraft(id);
   }
   saveConversations();
   setSelectMode(false);
@@ -808,8 +814,96 @@ function initSidebarResizer() {
   });
 }
 
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
+// ── Composer: auto-growing textarea, per-conversation drafts ────
+
+// Grow the textarea with its content, up to 40% of the viewport (then it scrolls).
+function autoResizeInput() {
+  const el = DOM.input;
+  if (!el) return;
+  el.style.height = 'auto';
+  const max = Math.max(60, Math.round(window.innerHeight * 0.4));
+  el.style.height = Math.min(el.scrollHeight, max) + 'px';
+  el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
+}
+
+function loadDrafts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DRAFTS_KEY) || '{}');
+    drafts = raw && typeof raw === 'object' ? raw : {};
+  } catch (e) {
+    drafts = {};
+  }
+}
+
+function persistDrafts() {
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+  } catch (e) {
+    /* quota exceeded: keep the in-memory copy */
+  }
+}
+
+/// Remember the current text for `id` (empty text drops the draft).
+function saveDraft(id) {
+  if (!id) return;
+  const text = DOM.input ? DOM.input.value : '';
+  if (text) drafts[id] = text;
+  else delete drafts[id];
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(persistDrafts, 400);
+}
+
+/// Show the draft of `id` (or clear the composer).
+function restoreDraft(id) {
+  if (!DOM.input) return;
+  DOM.input.value = (id && drafts[id]) || '';
+  autoResizeInput();
+}
+
+function dropDraft(id) {
+  if (!id || !drafts[id]) return;
+  delete drafts[id];
+  persistDrafts();
+}
+
+// Clipboard images become attachments (screenshots, copied pictures).
+// Text pastes are left to the textarea.
+function pastedFileName(file, index) {
+  const sub = (file.type.split('/')[1] || 'png').toLowerCase();
+  const ext = sub === 'jpeg' ? 'jpg' : sub.replace(/[^a-z0-9]/g, '') || 'png';
+  const p = (n) => String(n).padStart(2, '0');
+  const d = new Date();
+  const stamp =
+    d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' +
+    p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  return 'pasted-' + stamp + (index > 0 ? '-' + (index + 1) : '') + '.' + ext;
+}
+
+function handlePaste(e) {
+  const dt = e.clipboardData;
+  if (!dt) return;
+  const images = [];
+  for (const item of dt.items || []) {
+    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
+    const file = item.getAsFile();
+    if (file) images.push(file);
+  }
+  if (images.length === 0) return; // normal text paste
+  e.preventDefault();
+  const files = images.map((f, i) => {
+    const name = pastedFileName(f, i);
+    try {
+      return new File([f], name, { type: f.type || 'image/png' });
+    } catch (err) {
+      return f; // no File constructor: keep the clipboard file as-is
+    }
+  });
+  DOM.inputArea.classList.add('dragover');
+  setTimeout(() => DOM.inputArea.classList.remove('dragover'), 150);
+  addFiles(files);
+}
+
+function fileToDataUrl(file) {  return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result);
     r.onerror = reject;
@@ -1177,7 +1271,7 @@ function switchConversation(id) {
   if (isStreaming) return;
   currentConvId = id;
   clearEl(DOM.messages);
-  DOM.input.value = '';
+  restoreDraft(id);
   renderConvList();
   renderMessages();
   updateTotals();
@@ -1848,6 +1942,8 @@ async function sendMessage() {
   const text = DOM.input.value.trim();
   if (!text && pendingAttachments.length === 0) return;
   DOM.input.value = '';
+  autoResizeInput();
+  saveDraft(currentConvId); // the composer is empty: drop the stored draft
 
   const userMsg = addMessage('user', text);
   if (pendingAttachments.length > 0) {
@@ -2174,17 +2270,28 @@ function applyTheme(theme) {
 document.addEventListener('DOMContentLoaded', () => {
   cacheDOM();
   initSidebarResizer();
+  loadDrafts();
   DOM.newConv.addEventListener('click', () => {
     createConversation();
     if (window.matchMedia('(max-width: 768px)').matches) setSidebarVisible(false);
   });
   DOM.send.addEventListener('click', sendMessage);
   DOM.input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
+    if (e.key !== 'Enter') return;
+    // IME composition (CJK input) must keep its Enter.
+    if (e.isComposing || e.keyCode === 229) return;
+    // Shift+Enter and Alt+Enter insert a newline.
+    if (e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    sendMessage();
   });
+  DOM.input.addEventListener('input', () => {
+    autoResizeInput();
+    saveDraft(currentConvId);
+  });
+  DOM.input.addEventListener('paste', handlePaste);
+  window.addEventListener('resize', autoResizeInput);
+  autoResizeInput();
   const isMobile = () => window.matchMedia('(max-width: 768px)').matches;
   // Mobile: start with sidebar hidden
   if (isMobile()) setSidebarVisible(false);
