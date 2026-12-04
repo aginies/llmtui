@@ -192,7 +192,7 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 .msg-time { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Long conversations: skip the layout of off-screen turns (keeps scroll smooth). */
-.msg:not(.streaming) { content-visibility: auto; contain-intrinsic-size: auto 180px; }
+.msg:not([data-streaming]) { content-visibility: auto; contain-intrinsic-size: auto 180px; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -275,7 +275,8 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 #toggle-sidebar { background: none; border: 1px solid var(--border); color: var(--fg); cursor: pointer; padding: 4px 7px; border-radius: 6px; display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 3px; width: 28px; height: 26px; transition: color 0.15s, border-color 0.15s, background 0.15s; }
 #toggle-sidebar span { display: block; width: 14px; height: 2px; background: currentColor; border-radius: 1px; }
 #toggle-sidebar:hover { color: var(--accent); background: var(--hover); border-color: var(--accent); }
-.streaming::after { content: '\258B'; animation: blink 0.8s infinite; color: var(--accent); }
+/* Blinking caret, one element at a time (see scheduleStreamFlush). */
+.cursor-blink::after { content: '\258B'; animation: blink 0.8s infinite; color: var(--accent); }
 @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 .katex-block { text-align: center; margin: 12px 0; overflow-x: auto; }
 .katex-block .katex-display { margin: 0; padding: 0; }
@@ -1181,6 +1182,7 @@ function scheduleStreamFlush(stream) {
     streamFlushTarget = null;
     if (!s) return;
     s.thinkingBody.textContent = streamFullReasoning;
+    updateStreamCaret(s);
     renderMarkdownLive(s.bodyEl, streamFullText);
     if (autoScroll) {
       scrollToBottom(DOM.messages);
@@ -1960,30 +1962,45 @@ function appendStreamingMessage(role, initialText) {
   const summary = document.createElement('summary');
   summary.textContent = t('thinking');
   const thinkingBody = document.createElement('div');
-  thinkingBody.className = 'thinking-body streaming';
+  thinkingBody.className = 'thinking-body';
   thinkingBody.textContent = '';
   thinkingEl.appendChild(summary);
   thinkingEl.appendChild(thinkingBody);
   const bodyEl = document.createElement('div');
-  bodyEl.className = 'msg-bubble streaming';
+  bodyEl.className = 'msg-bubble';
   bodyEl.textContent = initialText;
   div.appendChild(roleEl);
   div.appendChild(thinkingEl);
   div.appendChild(bodyEl);
-  div.classList.add('streaming');
+  // Own flag: the `streaming` class draws the caret, and the turn must not
+  // inherit a second one just for being in progress.
+  div.dataset.streaming = '1';
   container.appendChild(div);
   scrollToBottom(container);
   return { div: div, bodyEl: bodyEl, thinkingEl: thinkingEl, thinkingBody: thinkingBody, roleEl: roleEl, summary: summary };
 }
 
 function removeStreamingClass(el) {
+  if (!el) return;
   el.classList.remove('streaming');
+  el.classList.remove('cursor-blink');
+}
+
+// The caret follows whichever part is currently being written: the answer as
+// soon as it has text, the reasoning panel before that.
+function updateStreamCaret(stream) {
+  if (!stream) return;
+  const hasText = !!(streamFullText && streamFullText.trim());
+  if (stream.bodyEl) stream.bodyEl.classList.toggle('cursor-blink', hasText);
+  if (stream.thinkingBody) {
+    stream.thinkingBody.classList.toggle('cursor-blink', !hasText && !!streamFullReasoning);
+  }
 }
 
 function finalizeStreamingMessage(stream, content, reasoning, elapsed, tokenCount, isAbort, thinkingElapsed) {
   removeStreamingClass(stream.bodyEl);
   removeStreamingClass(stream.thinkingBody);
-  if (stream.div) stream.div.classList.remove('streaming');
+  if (stream.div) delete stream.div.dataset.streaming;
 
   if (thinkingElapsed > 0) {
     stream.summary.textContent = t('thinking') + ' \u00b7 ' + fmtDuration(thinkingElapsed);
@@ -2200,6 +2217,7 @@ async function streamAssistantReply() {
       saveConversations();
       removeStreamingClass(stream.bodyEl);
       removeStreamingClass(stream.thinkingBody);
+      if (stream.div) delete stream.div.dataset.streaming;
       stream.bodyEl.textContent = errMsg;
       stream.bodyEl.style.color = 'var(--crit)';
       return;
@@ -2285,6 +2303,7 @@ async function streamAssistantReply() {
       saveConversations();
       removeStreamingClass(stream.bodyEl);
       removeStreamingClass(stream.thinkingBody);
+      if (stream.div) delete stream.div.dataset.streaming;
       stream.bodyEl.textContent = t('error.prefix') + ' ' + e.message;
       stream.bodyEl.style.color = 'var(--crit)';
     }
