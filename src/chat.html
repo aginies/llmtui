@@ -114,12 +114,11 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 .msg-bubble p:last-child { margin-bottom: 0; }
 .msg-bubble pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow: auto; max-height: 420px; margin: 10px 0; font-size: 0.92rem; position: relative; }
 .msg-bubble pre.code-open { max-height: none; }
-.code-toggle { display: block; width: 100%; margin: -4px 0 12px; padding: 4px 10px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-family: inherit; font-size: 0.75rem; cursor: pointer; text-align: center; transition: color 0.12s, border-color 0.12s, background 0.12s; }
-.code-toggle:hover { color: var(--accent); border-color: var(--accent); background: var(--hover); }
-.code-bar { display: flex; align-items: center; gap: 8px; margin: -10px 0 12px; padding: 4px 8px; background: var(--panel2); border: 1px solid var(--border); border-top: none; border-radius: 0 0 10px 10px; }
+.code-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: -10px 0 12px; padding: 4px 8px; background: var(--panel2); border: 1px solid var(--border); border-top: none; border-radius: 0 0 10px 10px; }
 .msg-bubble pre:has(+ .code-bar) { border-radius: 10px 10px 0 0; margin-bottom: 0; }
-.code-bar .code-lang { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-right: auto; }
-.code-bar button { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-family: inherit; font-size: 0.72rem; padding: 2px 8px; cursor: pointer; transition: color 0.12s, border-color 0.12s; white-space: nowrap; }
+.code-bar .code-lang { flex: 0 0 auto; max-width: 40%; font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.code-bar .code-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.code-bar button { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-family: inherit; font-size: 0.72rem; line-height: 1; white-space: nowrap; cursor: pointer; transition: color 0.12s, border-color 0.12s; }
 .code-bar button:hover { color: var(--accent); border-color: var(--accent); }
 .code-bar button.copied { color: var(--green); border-color: var(--green); }
 .msg-bubble pre code { background: none; padding: 0; display: block; word-break: normal; overflow-wrap: normal; white-space: pre; }
@@ -236,8 +235,8 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
   #toggle-sidebar, #theme-toggle, #lang-toggle, #autoscroll-toggle, #key-toggle { min-width: 32px; min-height: 32px; }
   #jump-bottom { width: 40px; height: 40px; bottom: 10px; right: 10px; position: fixed; }
   .msg-action-btn { padding: 6px 10px; font-size: 0.8rem; }
-  .code-bar { padding: 3px 6px; gap: 6px; }
-  .code-bar button { padding: 3px 7px; font-size: 0.7rem; }
+  .code-bar { padding: 4px 6px; gap: 4px 6px; }
+  .code-bar button { height: 20px; padding: 0 7px; font-size: 0.7rem; }
   .conv-del { opacity: 1; padding: 4px 8px; font-size: 1.2rem; }
   #sidebar-resizer { display: none; }
 }
@@ -1203,6 +1202,12 @@ function decorateCodeBlocks(root) {
     lang.textContent = codeLanguage(code) || t('code.text');
     bar.appendChild(lang);
 
+    // Buttons live in their own group, right aligned, so a long label can never
+    // squeeze the language tag or misalign the row.
+    const actions = document.createElement('div');
+    actions.className = 'code-actions';
+    bar.appendChild(actions);
+
     // Copy: the code itself, not the surrounding message.
     const copyBtn = document.createElement('button');
     copyBtn.className = 'code-copy';
@@ -1219,7 +1224,7 @@ function decorateCodeBlocks(root) {
         }, 1500);
       });
     });
-    bar.appendChild(copyBtn);
+    actions.appendChild(copyBtn);
 
     // Unfold, for blocks longer than the cap.
     if (lines > CODE_MAX_LINES) {
@@ -1234,7 +1239,7 @@ function decorateCodeBlocks(root) {
         pre.classList.toggle('code-open', open);
         setLabel(open);
       });
-      bar.appendChild(toggle);
+      actions.appendChild(toggle);
     }
 
     pre.insertAdjacentElement('afterend', bar);
