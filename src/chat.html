@@ -439,6 +439,7 @@ const I18N = {
     'code.nowrap': 'No wrap',
     'footnotes': 'Notes',
     'footnotes.back': 'Back to the reference',
+    'thinking.toggle': 'Click to expand, double-click the text to collapse',
     'reply.done': 'Reply complete',
     'copied': 'Copied!',
     'pdf': 'PDF',
@@ -503,6 +504,7 @@ const I18N = {
     'code.nowrap': 'Sans retour',
     'footnotes': 'Notes',
     'footnotes.back': 'Revenir à l’appel',
+    'thinking.toggle': 'Cliquer pour déplier, double-cliquer le texte pour replier',
     'reply.done': 'Réponse terminée',
     'copied': 'Copi\u00e9 !',
     'pdf': 'PDF',
@@ -568,6 +570,7 @@ const I18N = {
     'code.nowrap': 'Senza a capo',
     'footnotes': 'Note',
     'footnotes.back': 'Torna al richiamo',
+    'thinking.toggle': 'Clicca per espandere, doppio clic sul testo per richiudere',
     'reply.done': 'Risposta completata',
     'copied': 'Copiato!',
     'pdf': 'PDF',
@@ -1767,6 +1770,41 @@ function renderConvList() {
   }
 }
 
+// ── Thinking panel ──────────────────────────────────────────────
+// Open/closed state survives a re-render (language switch, edit, new reply).
+const thinkingOpen = new Set();
+
+function thinkingKey(msg, msgIndex) {
+  return msg && msg.ts ? 'ts:' + msg.ts : 'idx:' + msgIndex;
+}
+
+// A single click on the summary toggles it (native <details>); a double click
+// anywhere in the panel does too, so the text itself can collapse the box.
+// No selection guard on purpose: a double click on a word selects it *and*
+// must still toggle, otherwise the gesture would do nothing on the text.
+function wireThinkingToggle(details, key) {
+  if (!details) return;
+  const remember = () => {
+    if (!key) return;
+    if (details.open) thinkingOpen.add(key);
+    else thinkingOpen.delete(key);
+  };
+  if (key) {
+    if (thinkingOpen.has(key)) details.open = true;
+    // Browsers fire `toggle`; jsdom does not, hence the explicit syncs below.
+    details.addEventListener('toggle', remember);
+  }
+  details.addEventListener('dblclick', () => {
+    details.open = !details.open;
+    remember();
+  });
+  details.addEventListener('click', (e) => {
+    // A click on the summary toggles natively *after* this handler runs.
+    if (!key || !e.target || !e.target.closest || !e.target.closest('summary')) return;
+    setTimeout(remember, 0);
+  });
+}
+
 function buildMsgEl(msg, msgIndex) {
   const div = document.createElement('div');
   div.className = 'msg ' + msg.role;
@@ -1799,11 +1837,13 @@ function buildMsgEl(msg, msgIndex) {
     summary.textContent = msg.thinkingElapsed > 0
       ? t('thinking') + ' \u00b7 ' + fmtDuration(msg.thinkingElapsed)
       : t('thinking');
+    summary.title = t('thinking.toggle');
     const thinkingBody = document.createElement('div');
     thinkingBody.className = 'thinking-body';
     thinkingBody.textContent = msg.reasoning;
     details.appendChild(summary);
     details.appendChild(thinkingBody);
+    wireThinkingToggle(details, thinkingKey(msg, msgIndex));
     div.appendChild(details);
   }
   const body = document.createElement('div');
@@ -1959,8 +1999,10 @@ function appendStreamingMessage(role, initialText) {
   const thinkingEl = document.createElement('details');
   thinkingEl.className = 'msg-thinking';
   thinkingEl.style.display = 'none';
+  wireThinkingToggle(thinkingEl, null);
   const summary = document.createElement('summary');
   summary.textContent = t('thinking');
+  summary.title = t('thinking.toggle');
   const thinkingBody = document.createElement('div');
   thinkingBody.className = 'thinking-body';
   thinkingBody.textContent = '';
