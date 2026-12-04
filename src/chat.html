@@ -172,6 +172,7 @@ pre:hover .code-copy-btn { opacity: 1; }
 .attach-chip .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach-chip .chip-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 0.9rem; padding: 0 2px; line-height: 1; }
 .attach-chip .chip-del:hover { color: var(--crit); }
+.msg-attachments .attach-chip .msg-chip-del { font-size: 1rem; padding: 0 4px; }
 #input-row { display: flex; gap: 9px; align-items: flex-end; background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; padding: 4px; transition: border-color 0.15s, box-shadow 0.15s; }
 #input-row:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
 #input-area.dragover #input-row { border-color: var(--accent); background: var(--hover); }
@@ -1532,7 +1533,8 @@ function buildMsgEl(msg, msgIndex) {
     if (msg.attachments && msg.attachments.length > 0) {
       const attRow = document.createElement('div');
       attRow.className = 'msg-attachments';
-      for (const att of msg.attachments) {
+      for (let ai = 0; ai < msg.attachments.length; ai++) {
+        const att = msg.attachments[ai];
         const chip = document.createElement('span');
         chip.className = 'attach-chip';
         if (att.type.startsWith('image/')) {
@@ -1548,6 +1550,19 @@ function buildMsgEl(msg, msgIndex) {
         name.textContent = att.name;
         name.title = att.name;
         chip.appendChild(name);
+        // Sent attachments can be removed (they are gone from the next request).
+        if (msgIndex !== undefined && !msg.error) {
+          const del = document.createElement('button');
+          del.className = 'chip-del msg-chip-del';
+          del.textContent = '\u00d7';
+          del.title = t('remove');
+          del.setAttribute('aria-label', t('remove'));
+          del.addEventListener('click', (e) => {
+            e.stopPropagation();
+            removeAttachment(msgIndex, ai);
+          });
+          chip.appendChild(del);
+        }
         attRow.appendChild(chip);
       }
       body.appendChild(attRow);
@@ -1973,8 +1988,34 @@ async function regenerateAnswer(assistantMsgIndex) {
   await streamAssistantReply();
 }
 
-function startEditUserMessage(msg, msgIndex, msgDiv) {
+/// Drop one attachment from a message already in the conversation, so it is no
+/// longer part of the history sent to the model (images cost a lot of context).
+function removeAttachment(msgIndex, attIndex) {
   if (isStreaming) return;
+  const conv = conversations[currentConvId];
+  if (!conv) return;
+  const msgs = conv.messages;
+  const msg = msgs[msgIndex];
+  if (!msg || !Array.isArray(msg.attachments)) return;
+  if (attIndex < 0 || attIndex >= msg.attachments.length) return;
+  msg.attachments.splice(attIndex, 1);
+  if (msg.attachments.length === 0) delete msg.attachments;
+  // An image-only turn would become an empty user message: drop it too, along
+  // with the answer it produced.
+  if (!(msg.content || '').trim() && !msg.attachments) {
+    let end = msgIndex + 1;
+    if (msgs[end] && msgs[end].role === 'assistant') {
+      conv.totalTokens = Math.max(0, (conv.totalTokens || 0) - (msgs[end].tokens || 0));
+      conv.totalTime = Math.max(0, (conv.totalTime || 0) - parseFloat(msgs[end].elapsed || 0));
+      end++;
+    }
+    msgs.splice(msgIndex, end - msgIndex);
+  }
+  saveConversations();
+  renderMessages();
+}
+
+function startEditUserMessage(msg, msgIndex, msgDiv) {  if (isStreaming) return;
   const bodyEl = msgDiv.querySelector('.msg-bubble');
   if (!bodyEl) return;
   const originalContent = msg.content || '';
