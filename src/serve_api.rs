@@ -867,6 +867,53 @@ async fn chat_handler() -> impl IntoResponse {
     )
 }
 
+/// Web app manifest: the chat page can be installed as a standalone app.
+const WEB_MANIFEST: &str = r##"{
+  "name": "llm-manager Chat",
+  "short_name": "llm-chat",
+  "description": "Chat with the locally loaded llama.cpp model",
+  "start_url": "/chat",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#1a1b26",
+  "theme_color": "#1a1b26",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
+"##;
+
+/// App icon, inline SVG (no binary asset to ship).
+const APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192" role="img" aria-label="llm-manager">
+  <rect width="192" height="192" rx="40" fill="#1a1b26"/>
+  <path d="M52 52h88a18 18 0 0 1 18 18v52a18 18 0 0 1-18 18h-44l-30 22v-22h-14a18 18 0 0 1-18-18V70a18 18 0 0 1 18-18z" fill="#7aa2f7"/>
+  <circle cx="74" cy="96" r="9" fill="#1a1b26"/>
+  <circle cx="96" cy="96" r="9" fill="#1a1b26"/>
+  <circle cx="118" cy="96" r="9" fill="#1a1b26"/>
+</svg>
+"##;
+
+async fn manifest_handler() -> impl IntoResponse {
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "application/manifest+json"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        WEB_MANIFEST,
+    )
+}
+
+async fn icon_handler() -> impl IntoResponse {
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
+            (axum::http::header::CACHE_CONTROL, "max-age=86400"),
+        ],
+        APP_ICON,
+    )
+}
+
 /// Bundled configuration for starting the API proxy server.
 pub struct StartApiOptions {
     pub addr: SocketAddr,
@@ -1006,7 +1053,10 @@ pub async fn start_api_server(
 
     // Web chat UI (/chat) is optional — only registered when enabled.
     if chat_ui_enabled {
-        app = app.route("/chat", get(chat_handler));
+        app = app
+            .route("/chat", get(chat_handler))
+            .route("/manifest.webmanifest", get(manifest_handler))
+            .route("/icon.svg", get(icon_handler));
     }
 
     // File-transfer API (/api/transfer/...) is optional — only registered
