@@ -42,6 +42,7 @@ pub enum PaletteAction {
     ToggleExpert,
     SaveSettings,
     CycleSort,
+    ReloadModels,
     KillServer,
     Exit,
 }
@@ -226,6 +227,12 @@ pub fn available_actions(app: &App) -> Vec<PaletteEntry> {
             keywords: "sort order relevance downloads likes",
         });
     }
+    entries.push(PaletteEntry {
+        action: PaletteAction::ReloadModels,
+        name_key: "palette.action.reload_models",
+        shortcut: "r",
+        keywords: "reload rescan refresh models disk gguf list",
+    });
     if app.server.server_handle.is_some() {
         entries.push(PaletteEntry {
             action: PaletteAction::KillServer,
@@ -543,6 +550,13 @@ pub async fn execute_action(app: &mut App, action: PaletteAction) {
                 *sort_by = sort_by.next();
                 app.invalidate_list_caches();
             }
+        }
+        PaletteAction::ReloadModels => {
+            app.reload_models();
+            app.add_log(
+                crate::t_fmt!("log.models_reloaded", app.models.len()),
+                crate::config::LogLevel::Info,
+            );
         }
         PaletteAction::KillServer => {
             if let Some(handle) = app.server.server_handle.take() {

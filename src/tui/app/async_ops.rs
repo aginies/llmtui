@@ -449,31 +449,7 @@ impl App {
                                 crate::t_fmt!("async.download_complete", state.filename),
                                 crate::config::LogLevel::Info,
                             );
-                            let search_results: &Vec<crate::models::SearchResult> =
-                                match &self.models_mode {
-                                    crate::tui::app::ModelsMode::Search { results, .. } => results,
-                                    _ => &Vec::<crate::models::SearchResult>::new(),
-                                };
-                            self.models = Self::discover_models(
-                                &self.config.models_dirs,
-                                &self.download.download_progress,
-                                search_results,
-                            );
-                            self.precache_all_metadata_bg();
-                            self.invalidate_list_caches();
-                            self.rebuild_downloaded_set();
-                            // Refresh downloaded flags in cached search results
-                            if let crate::tui::app::ModelsMode::Search { results, .. } =
-                                &mut self.models_mode
-                            {
-                                for result in results.iter_mut() {
-                                    result.downloaded = super::sync_ops::model_is_downloaded(
-                                        &self.models,
-                                        &result.model_id,
-                                    );
-                                }
-                            }
-                            self.ui.needs_redraw = true;
+                            self.reload_models();
                         }
                     }
                     crate::models::DownloadStatus::Error(e) => {

@@ -43,6 +43,8 @@ pub async fn handle_models_key(app: &mut App, key: crossterm::event::KeyEvent) {
                     confirm_action: false,
                 };
             }
+            // 'r' → re-scan the models directories (e.g. after copying GGUF files)
+            KeyCode::Char('r') => reload_models(app),
             _ => {}
         }
         return;
@@ -75,6 +77,15 @@ pub async fn handle_models_key(app: &mut App, key: crossterm::event::KeyEvent) {
     }
 
     match key.code {
+        // 'r' → re-scan the models directories known at startup
+        KeyCode::Char('r')
+            if !key
+                .modifiers
+                .contains(crossterm::event::KeyModifiers::CONTROL)
+                && !key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+        {
+            reload_models(app);
+        }
         KeyCode::Char('f') => {
             if matches!(app.models_mode, ModelsMode::List { .. }) {
                 app.search.filtering_local = true;
@@ -423,6 +434,14 @@ pub async fn handle_models_key(app: &mut App, key: crossterm::event::KeyEvent) {
         }
         _ => {}
     }
+}
+
+fn reload_models(app: &mut App) {
+    app.reload_models();
+    app.add_log(
+        crate::t_fmt!("log.models_reloaded", app.models.len()),
+        crate::config::LogLevel::Info,
+    );
 }
 
 fn get_sorted_indices(app: &App, filtered: &[usize]) -> Vec<usize> {

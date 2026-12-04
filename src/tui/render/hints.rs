@@ -102,6 +102,8 @@ pub fn render_hints(app: &App) -> Vec<Span<'static>> {
                             Span::raw(HINT_SEP),
                             Span::styled(crate::t!("hints.delete"), y),
                             Span::raw(HINT_SEP),
+                            Span::styled(crate::t!("hints.reload"), y),
+                            Span::raw(HINT_SEP),
                             Span::styled(crate::t!("hints.palette"), c),
                             Span::raw(HINT_SEP),
                             Span::styled(crate::t!("hints.help"), c),
@@ -244,7 +246,11 @@ pub fn render_hints(app: &App) -> Vec<Span<'static>> {
             }
         }
         ModelsMode::Empty => {
-            vec![Span::styled(crate::t!("models.empty_footer"), c)]
+            vec![
+                Span::styled(crate::t!("hints.reload"), y),
+                Span::raw(HINT_SEP),
+                Span::styled(crate::t!("models.empty_footer"), c),
+            ]
         }
     }
 }

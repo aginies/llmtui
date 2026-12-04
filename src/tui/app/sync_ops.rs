@@ -329,6 +329,61 @@ impl App {
         self.search.downloaded_filenames =
             self.models.iter().map(|m| m.name.to_lowercase()).collect();
     }
+
+    /// Re-scan the models directories known at startup and refresh everything
+    /// derived from the local model list (GGUF metadata, list caches,
+    /// downloaded flags, selection). Triggered by `r` on the Models panel and
+    /// by the "Reload model list" command palette action.
+    pub fn reload_models(&mut self) {
+        // Search results are only used to carry pipeline tag / capabilities
+        // over to the discovered models.
+        let search_results: Vec<crate::models::SearchResult> = match &self.models_mode {
+            ModelsMode::Search { results, .. } => results.clone(),
+            _ => Vec::new(),
+        };
+        let previous_path = self.selected_model().map(|m| m.path.clone());
+
+        self.models = Self::discover_models(
+            &self.config.models_dirs,
+            &self.download.download_progress,
+            &search_results,
+        );
+        self.precache_all_metadata_bg();
+        self.invalidate_list_caches();
+        self.rebuild_downloaded_set();
+
+        // Refresh downloaded flags in cached search results
+        if let ModelsMode::Search { results, .. } = &mut self.models_mode {
+            for result in results.iter_mut() {
+                result.downloaded = model_is_downloaded(&self.models, &result.model_id);
+            }
+        }
+
+        // Switch between the empty discovery panel and the list when needed
+        match (&self.models_mode, self.models.is_empty()) {
+            (_, true) if matches!(self.models_mode, ModelsMode::List { .. }) => {
+                self.models_mode = ModelsMode::Empty;
+            }
+            (ModelsMode::Empty, false) => {
+                self.models_mode = ModelsMode::List {
+                    sort_by: crate::models::ListSort::Name,
+                };
+            }
+            _ => {}
+        }
+
+        // Keep the previously selected model if it is still available,
+        // otherwise fall back to the first one.
+        self.selected_model_idx = previous_path
+            .and_then(|path| self.models.iter().position(|m| m.path == path))
+            .or(if self.models.is_empty() {
+                None
+            } else {
+                Some(0)
+            });
+        self.on_model_selection_change();
+        self.ui.needs_redraw = true;
+    }
 }
 
 /// Check if a given suffix on a normalized GGUF filename corresponds to a valid quantization format

@@ -30,6 +30,10 @@ impl App {
                     Span::raw(format!("  {}", crate::t!("panel.help.models.delete"))),
                 ]),
                 Line::from(vec![
+                    Span::styled("r", y),
+                    Span::raw(format!("  {}", crate::t!("panel.help.models.reload"))),
+                ]),
+                Line::from(vec![
                     Span::styled("^G", y),
                     Span::raw(format!(
                         "  {}",
