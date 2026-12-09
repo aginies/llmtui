@@ -455,11 +455,24 @@ The **MMProj** field lives in the LLM Settings panel and is an *expert* field: p
 Press `Enter` on the field to open the picker:
 
 - **None** — no projector (the default).
+- **No offload** — a checkbox row, always listed right under **None**. See below.
 - **Discovered files** — every `*mmproj*.gguf` found recursively (up to 4 levels, 200 entries), shown with its size. When a model is selected, the directory holding its GGUF is scanned first, so a projector sitting beside the weights is at the top of the list; the rest of the configured model directories follow.
 
 `Ctrl+E` clears the value back to **None**.
 
 If your projector is not found, put it in one of the directories the picker scans — usually next to the model's GGUF — and reopen the picker.
+
+## Keeping the projector out of VRAM
+
+The **No offload** row carries a checkbox, enabled by default. Press `Enter` or `Space` on it to
+toggle; the picker stays open so you can also pick a projector in the same session.
+
+When it is checked, llm-manager passes `--no-mmproj-offload`, so llama-server keeps the projector in
+system RAM instead of VRAM. That trades a slower multimodal encoder for VRAM headroom on the weights
+and the KV cache — useful on small GPUs, or when a vision model otherwise barely does not fit.
+
+The checkbox is listed even with no projector selected, but the flag is only passed to llama-server
+once a projector is actually configured: without `--mmproj` there is nothing to offload.
 
 ## What you will see
 
@@ -474,6 +487,7 @@ A path that does not exist is accepted with a warning rather than rejected: the 
 | Config Key | Type | Description |
 |-----------|------|-------------|
 | `mmproj` | string/null | Path to the multimodal projector GGUF, passed to llama-server as `--mmproj` |
+| `mmproj_no_offload` | bool | Keep the projector in system RAM (`--no-mmproj-offload`), default `true`; only passed when `mmproj` is set |
 
 It can be set globally, per profile, or per model — see [Config](config.md).
 

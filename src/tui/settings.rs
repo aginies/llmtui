@@ -1171,20 +1171,36 @@ pub fn is_valid_tensor_split(s: &str) -> bool {
 
 // ── MMProj (multimodal projector) picker ─────────────────────────────────
 
+/// Sentinel value of the MMProj picker's "No offload" checkbox row. Selecting it
+/// toggles `ModelSettings::mmproj_no_offload` instead of committing a projector.
+pub const MMPROJ_NO_OFFLOAD_VALUE: &str = "__no_mmproj_offload__";
+
 /// Build the mmproj picker entries.
 ///
-/// Returns `["None", <one entry per discovered projector>...]`.
+/// Returns `["None", "No offload" (checkbox), <one entry per discovered
+/// projector>...]`. The checkbox is always listed, even with no projector
+/// selected, so the option stays discoverable; the flag itself is only passed to
+/// llama-server once a projector is configured.
 ///
 /// The selected model's own directory is scanned first — a projector almost
 /// always sits beside the weights it belongs to — then every configured
 /// `models_dirs` entry, so a projector kept elsewhere stays reachable now that
 /// there is no free-text entry. Candidates are `*mmproj*.gguf`, deduplicated
 /// by path across both roots.
-pub fn mmproj_entries(model_dir: Option<&Path>, models_dirs: &[PathBuf]) -> Vec<ListPickerEntry> {
-    let mut entries = vec![ListPickerEntry::with_value(
-        crate::t!("dialog.mmproj.none"),
-        String::new(),
-    )];
+pub fn mmproj_entries(
+    model_dir: Option<&Path>,
+    models_dirs: &[PathBuf],
+    no_offload: bool,
+) -> Vec<ListPickerEntry> {
+    let mut entries = vec![
+        ListPickerEntry::with_value(crate::t!("dialog.mmproj.none"), String::new()),
+        ListPickerEntry {
+            primary: crate::t!("dialog.mmproj.no_offload").to_string(),
+            secondary: Some(crate::t!("dialog.mmproj.no_offload_hint").to_string()),
+            value: MMPROJ_NO_OFFLOAD_VALUE.to_string(),
+            checkbox: Some(no_offload),
+        },
+    ];
     let mut seen = HashSet::new();
 
     if let Some(dir) = model_dir {
@@ -1207,6 +1223,7 @@ fn push_mmproj_files(entries: &mut Vec<ListPickerEntry>, dir: &Path, seen: &mut 
                 primary: file.display,
                 secondary: Some(format_size(file.size)),
                 value: file.path.to_string_lossy().to_string(),
+                checkbox: None,
             });
         }
     }
@@ -1327,6 +1344,7 @@ pub fn profile_settings_parts(profile: &Profile, current: &ModelSettings) -> Vec
     diff_int!(parts, s, current, swa_full, "swa_full");
     diff_int!(parts, s, current, uniform_cache, "uniform_cache");
     diff_int!(parts, s, current, kv_cache_offload, "kv_cache_offload");
+    diff_int!(parts, s, current, mmproj_no_offload, "mmproj_no_offload");
     diff_int!(parts, s, current, fit, "fit");
     diff_int!(parts, s, current, embedding, "embedding");
     diff_int!(parts, s, current, flash_attn, "flash_attn");
@@ -1494,6 +1512,7 @@ pub fn model_settings_diff_parts(current: &ModelSettings, profile: &ModelSetting
     ms_diff_scalar!(parts, s, current, swa_full, "swa_full");
     ms_diff_scalar!(parts, s, current, uniform_cache, "uniform_cache");
     ms_diff_scalar!(parts, s, current, kv_cache_offload, "kv_cache_offload");
+    ms_diff_scalar!(parts, s, current, mmproj_no_offload, "mmproj_no_offload");
     ms_diff_scalar!(parts, s, current, fit, "fit");
     ms_diff_scalar!(parts, s, current, embedding, "embedding");
     ms_diff_scalar!(parts, s, current, flash_attn, "flash_attn");
@@ -1764,12 +1783,19 @@ mod tests {
     }
 
     #[test]
-    fn mmproj_entries_without_any_root_is_just_none() {
-        // No model selected and no models dirs => nothing to offer but "None".
-        let entries = mmproj_entries(None, &[]);
-        assert_eq!(entries.len(), 1, "entries: {:#?}", entries);
+    fn mmproj_entries_without_any_root_is_none_plus_checkbox() {
+        // No model selected and no models dirs => "None" plus the offload
+        // checkbox, which is always listed even with no projector selected.
+        let entries = mmproj_entries(None, &[], true);
+        assert_eq!(entries.len(), 2, "entries: {:#?}", entries);
         assert_eq!(entries[0].primary, crate::t!("dialog.mmproj.none"));
         assert_eq!(entries[0].value, "");
+        assert_eq!(entries[0].checkbox, None);
+        assert_eq!(entries[1].primary, crate::t!("dialog.mmproj.no_offload"));
+        assert_eq!(entries[1].value, MMPROJ_NO_OFFLOAD_VALUE);
+        assert_eq!(entries[1].checkbox, Some(true));
+        // The unchecked state is reflected from the settings value.
+        assert_eq!(mmproj_entries(None, &[], false)[1].checkbox, Some(false));
     }
 
     #[test]
@@ -1784,20 +1810,21 @@ mod tests {
         std::fs::write(model_dir.join("mmproj-A.gguf"), b"x").expect("write");
         std::fs::write(other.join("mmproj-B.gguf"), b"y").expect("write");
 
-        // The model's own directory comes first, then models_dirs.
-        let entries = mmproj_entries(Some(&model_dir), &[other.clone()]);
-        assert_eq!(entries.len(), 3, "entries: {:#?}", entries);
-        assert_eq!(entries[1].primary, "mmproj-A.gguf");
-        assert_eq!(entries[2].primary, "mmproj-B.gguf");
+        // "None" + the checkbox come first, then the model's own directory,
+        // then models_dirs.
+        let entries = mmproj_entries(Some(&model_dir), &[other.clone()], true);
+        assert_eq!(entries.len(), 4, "entries: {:#?}", entries);
+        assert_eq!(entries[2].primary, "mmproj-A.gguf");
+        assert_eq!(entries[3].primary, "mmproj-B.gguf");
 
         // The model dir alone is enough; models_dirs may be empty.
-        let entries = mmproj_entries(Some(&model_dir), &[]);
-        assert_eq!(entries.len(), 2, "entries: {:#?}", entries);
-        assert_eq!(entries[1].primary, "mmproj-A.gguf");
+        let entries = mmproj_entries(Some(&model_dir), &[], true);
+        assert_eq!(entries.len(), 3, "entries: {:#?}", entries);
+        assert_eq!(entries[2].primary, "mmproj-A.gguf");
 
         // The same directory as both roots must not be listed twice.
-        let entries = mmproj_entries(Some(&model_dir), &[model_dir.clone()]);
-        assert_eq!(entries.len(), 2, "entries: {:#?}", entries);
+        let entries = mmproj_entries(Some(&model_dir), &[model_dir.clone()], true);
+        assert_eq!(entries.len(), 3, "entries: {:#?}", entries);
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1816,11 +1843,11 @@ mod tests {
         // Projector name but wrong extension: must be ignored.
         std::fs::write(dir.join("mmproj.txt"), b"q").expect("write");
 
-        let entries = mmproj_entries(None, &[dir.clone()]);
-        // "None" + the 2 projectors, and nothing else.
-        assert_eq!(entries.len(), 3, "entries: {:#?}", entries);
+        let entries = mmproj_entries(None, &[dir.clone()], true);
+        // "None" + the checkbox + the 2 projectors, and nothing else.
+        assert_eq!(entries.len(), 4, "entries: {:#?}", entries);
         assert_eq!(entries[0].primary, crate::t!("dialog.mmproj.none"));
-        let mut found: Vec<String> = entries[1..].iter().map(|e| e.primary.clone()).collect();
+        let mut found: Vec<String> = entries[2..].iter().map(|e| e.primary.clone()).collect();
         // Same case-insensitive ordering the scanner uses.
         found.sort_by_key(|s| s.to_lowercase());
         assert_eq!(
@@ -1828,7 +1855,7 @@ mod tests {
             vec!["mmproj-F16.gguf", "Qwen/Vision/mmproj-model-f16.gguf"]
         );
         // Sizes are reported as the secondary label.
-        assert!(entries[1].secondary.is_some());
+        assert!(entries[2].secondary.is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1848,9 +1875,9 @@ mod tests {
         std::fs::create_dir_all(&deep).expect("create deep tree");
         std::fs::write(deep.join("mmproj-F16.gguf"), b"x").expect("write");
 
-        let entries = mmproj_entries(None, &[dir.clone()]);
-        // The projector is below the depth cap, so only "None" is listed.
-        assert_eq!(entries.len(), 1, "entries: {:#?}", entries);
+        let entries = mmproj_entries(None, &[dir.clone()], true);
+        // The projector is below the depth cap, so only "None" + the checkbox.
+        assert_eq!(entries.len(), 2, "entries: {:#?}", entries);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

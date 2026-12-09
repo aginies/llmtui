@@ -946,6 +946,69 @@ fn mmproj_from_settings_roundtrip() {
     assert_eq!(override_settings.mmproj, settings.mmproj);
 }
 
+// ── mmproj_no_offload (keep the projector out of VRAM) ──────────
+
+#[test]
+fn mmproj_no_offload_defaults_to_true() {
+    assert!(DefaultParams::default().mmproj_no_offload);
+    assert!(ModelSettings::default().mmproj_no_offload);
+}
+
+#[test]
+fn mmproj_no_offload_parses_from_default_section() {
+    let yaml = r#"
+models_dirs:
+  - /tmp/models
+llama_server: llama-server
+default:
+  mmproj_no_offload: false
+"#;
+    let config: Config = serde_yml::from_str(yaml).expect("should deserialize");
+    assert!(!config.default.mmproj_no_offload);
+}
+
+#[test]
+fn mmproj_no_offload_missing_key_defaults_to_true() {
+    // Existing config files have no such key; they must keep the default on.
+    let yaml = r#"
+models_dirs:
+  - /tmp/models
+llama_server: llama-server
+"#;
+    let config: Config = serde_yml::from_str(yaml).expect("should deserialize");
+    assert!(config.default.mmproj_no_offload);
+}
+
+#[test]
+fn mmproj_no_offload_model_override_is_applied() {
+    let mut override_settings = ModelOverride::default();
+    override_settings.mmproj_no_offload = Some(false);
+
+    let mut settings = ModelSettings::default();
+    assert!(settings.mmproj_no_offload);
+    override_settings.apply(&mut settings);
+    assert!(!settings.mmproj_no_offload);
+}
+
+#[test]
+fn mmproj_no_offload_override_absent_keeps_inherited_value() {
+    let mut settings = ModelSettings::default();
+    settings.mmproj_no_offload = false;
+    ModelOverride::default().apply(&mut settings);
+    assert!(
+        !settings.mmproj_no_offload,
+        "an override that does not mention the key must not flip it"
+    );
+}
+
+#[test]
+fn mmproj_no_offload_from_settings_roundtrip() {
+    let mut settings = ModelSettings::default();
+    settings.mmproj_no_offload = false;
+    let override_settings = ModelOverride::from_settings(&settings);
+    assert_eq!(override_settings.mmproj_no_offload, Some(false));
+}
+
 #[test]
 fn mmproj_missing_path_warns() {
     let mut config = Config::default();

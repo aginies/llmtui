@@ -2247,9 +2247,15 @@ async fn test_mmproj_enter_opens_picker() {
 
     let picker = app.list_picker.expect("mmproj picker opened");
     assert_eq!(picker.kind, ListPickerKind::Mmproj);
-    // "None" is always first.
+    // "None" is always first, then the "No offload" checkbox.
     assert!(!picker.entries.is_empty());
-    assert_eq!(picker.selected, 0);
+    assert_eq!(picker.entries[0].value, "");
+    assert_eq!(
+        picker.entries[1].checkbox,
+        Some(app.settings.mmproj_no_offload)
+    );
+    // With no projector configured the picker lands on the checkbox row.
+    assert_eq!(picker.selected, 1);
 }
 
 #[tokio::test]
@@ -2287,8 +2293,9 @@ async fn test_mmproj_picker_is_rooted_at_the_model_directory() {
         values.contains(&projector.to_string_lossy().as_ref()),
         "the sibling projector is offered: {values:?}"
     );
-    // The model's own directory is scanned first, so it leads the list.
-    assert_eq!(picker.entries[1].primary, "mmproj-F16.gguf");
+    // "None" + the checkbox lead the list; the model's own directory is
+    // scanned first, so its projector follows.
+    assert_eq!(picker.entries[2].primary, "mmproj-F16.gguf");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2325,6 +2332,7 @@ async fn test_mmproj_picker_selecting_file_sets_path() {
                 primary: "mmproj-F16.gguf".into(),
                 secondary: Some("1.0 B".into()),
                 value: path.to_string_lossy().to_string(),
+                checkbox: None,
             },
         ],
         selected: 1,
@@ -2335,6 +2343,127 @@ async fn test_mmproj_picker_selecting_file_sets_path() {
     handle_key(&mut app, key).await;
 
     assert_eq!(app.settings.mmproj.as_deref(), Some(path.as_path()));
+    assert!(app.list_picker.is_none());
+
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The picker always lists the "No offload" checkbox row, even with no
+/// projector selected.
+#[tokio::test]
+async fn test_mmproj_picker_lists_checkbox_without_projector() {
+    let mut app = make_app();
+    app.ui.active_panel = ActivePanel::LlmSettings;
+    app.settings_state.expert_mode = true;
+    app.settings_state.settings_selected_idx = mmproj_idx(&app);
+    assert!(app.settings.mmproj.is_none());
+
+    handle_key(&mut app, make_key(KeyCode::Enter)).await;
+
+    let picker = app.list_picker.expect("mmproj picker opened");
+    let checkbox = picker
+        .entries
+        .iter()
+        .find(|e| e.value == llm_manager::tui::settings::MMPROJ_NO_OFFLOAD_VALUE)
+        .expect("the no-offload checkbox is listed even with no projector");
+    assert_eq!(checkbox.checkbox, Some(app.settings.mmproj_no_offload));
+}
+
+/// Enter on the checkbox row flips the setting in place and keeps the picker open.
+#[tokio::test]
+async fn test_mmproj_checkbox_toggles_and_keeps_picker_open() {
+    let mut app = make_app();
+    let was_no_offload = app.settings.mmproj_no_offload;
+    app.list_picker = Some(ListPicker {
+        kind: ListPickerKind::Mmproj,
+        entries: vec![
+            ListPickerEntry::with_value("None", String::new()),
+            ListPickerEntry {
+                primary: "No offload".into(),
+                secondary: None,
+                value: llm_manager::tui::settings::MMPROJ_NO_OFFLOAD_VALUE.to_string(),
+                checkbox: Some(was_no_offload),
+            },
+        ],
+        selected: 1,
+        ..Default::default()
+    });
+
+    handle_key(&mut app, make_key(KeyCode::Enter)).await;
+
+    assert_eq!(app.settings.mmproj_no_offload, !was_no_offload);
+    let picker = app
+        .list_picker
+        .as_ref()
+        .expect("picker stays open after a toggle");
+    assert_eq!(picker.selected, 1);
+    assert_eq!(picker.entries[1].checkbox, Some(!was_no_offload));
+
+    // Space toggles as well.
+    handle_key(&mut app, make_key(KeyCode::Char(' '))).await;
+    assert_eq!(app.settings.mmproj_no_offload, was_no_offload);
+    assert!(app.list_picker.is_some());
+}
+
+/// Space only toggles checkbox rows: on a plain row it does not commit.
+#[tokio::test]
+async fn test_mmproj_space_is_inert_on_a_plain_row() {
+    let mut app = make_app();
+    app.list_picker = Some(ListPicker {
+        kind: ListPickerKind::Mmproj,
+        entries: vec![
+            ListPickerEntry::with_value("None", String::new()),
+            ListPickerEntry {
+                primary: "No offload".into(),
+                secondary: None,
+                value: llm_manager::tui::settings::MMPROJ_NO_OFFLOAD_VALUE.to_string(),
+                checkbox: Some(true),
+            },
+        ],
+        selected: 0,
+        ..Default::default()
+    });
+
+    handle_key(&mut app, make_key(KeyCode::Char(' '))).await;
+
+    assert!(app.list_picker.is_some(), "Space must not close the picker");
+    assert_eq!(app.settings.mmproj, None);
+    assert!(app.settings.mmproj_no_offload);
+}
+
+/// Picking a projector still closes the picker and leaves the checkbox state alone.
+#[tokio::test]
+async fn test_mmproj_picker_commit_leaves_checkbox_untouched() {
+    let mut app = make_app();
+    let path = std::env::temp_dir().join("llm-manager-mmproj-nooff-test.gguf");
+    std::fs::write(&path, b"x").expect("write temp file");
+    let was_no_offload = app.settings.mmproj_no_offload;
+
+    app.list_picker = Some(ListPicker {
+        kind: ListPickerKind::Mmproj,
+        entries: vec![
+            ListPickerEntry::with_value("None", String::new()),
+            ListPickerEntry {
+                primary: "No offload".into(),
+                secondary: None,
+                value: llm_manager::tui::settings::MMPROJ_NO_OFFLOAD_VALUE.to_string(),
+                checkbox: Some(was_no_offload),
+            },
+            ListPickerEntry {
+                primary: "mmproj-F16.gguf".into(),
+                secondary: None,
+                value: path.to_string_lossy().to_string(),
+                checkbox: None,
+            },
+        ],
+        selected: 2,
+        ..Default::default()
+    });
+
+    handle_key(&mut app, make_key(KeyCode::Enter)).await;
+
+    assert_eq!(app.settings.mmproj.as_deref(), Some(path.as_path()));
+    assert_eq!(app.settings.mmproj_no_offload, was_no_offload);
     assert!(app.list_picker.is_none());
 
     let _ = std::fs::remove_file(&path);

@@ -93,6 +93,7 @@ cargo run -- --config /path/to/config.yaml
 | `main_gpu` | 0 | Main GPU ID |
 | `fit` | true | Fit GPU layers automatically |
 | `mmproj` | null | Path to a multimodal projector GGUF (`--mmproj`), required by vision models |
+| `mmproj_no_offload` | true | Keep the projector in system RAM (`--no-mmproj-offload`), only passed when `mmproj` is set |
 | `embedding` | false | Enable embedding mode |
 | `jinja` | true | Use Jinja chat template |
 | `chat_template` | null | Custom chat template string |
@@ -157,6 +158,8 @@ model_overrides:
 ```
 
 Projector files are not listed as models: any GGUF whose filename contains `mmproj` is hidden from the models list, because llama-server cannot load it standalone. A path that does not exist is ignored with a warning rather than failing the server start.
+
+`mmproj_no_offload` (default `true`) adds `--no-mmproj-offload`, keeping the projector in system RAM instead of VRAM at the cost of a slower multimodal encoder. It is only passed when `mmproj` is set — without a projector there is nothing to offload. Toggle it from the **No offload** checkbox row in the MMProj picker (LLM Settings panel, expert mode).
 
 ## Profiles
 
@@ -263,6 +266,8 @@ You can start a model directly from the command line without the TUI:
 | `--tls-cert` | Path to TLS certificate file |
 | `--tls-key` | Path to TLS private key file |
 | `--mmproj` | Path to a multimodal projector GGUF (vision models); overrides the config value |
+| `--mmproj-no-offload` | Keep the projector in system RAM instead of VRAM (`--no-mmproj-offload`); overrides the config value |
+| `--mmproj-offload` | Let the projector use VRAM (inverse of `--mmproj-no-offload`); overrides the config value |
 
 Note: `--threads`, `--context`, and `--gpu-layers` are not CLI flags. They are configured via `config.yaml` (`default` section) or per-model override files.
 

@@ -69,6 +69,9 @@ pub struct ServeOptions {
     pub log_file: Option<String>,
     /// Explicit `--mmproj` path; overrides whatever the config resolves to.
     pub mmproj: Option<String>,
+    /// Keep the projector out of VRAM (`--no-mmproj-offload`). `None` = keep
+    /// whatever the config resolves to; `Some(_)` overrides it.
+    pub mmproj_no_offload: Option<bool>,
 }
 
 async fn start_metrics_polling_task(
@@ -326,6 +329,12 @@ pub async fn serve_model(opts: ServeOptions) -> Result<()> {
         }
         tracing::info!("Using mmproj: {}", path.display());
         settings.mmproj = Some(path);
+    }
+
+    // Projector offload: CLI flag wins over the config, like --mmproj. Absent
+    // flag leaves the resolved config value alone.
+    if let Some(no_offload) = opts.mmproj_no_offload {
+        settings.mmproj_no_offload = no_offload;
     }
 
     // Auto-enable MTP if supported by model and not explicitly enabled in config

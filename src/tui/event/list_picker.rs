@@ -27,6 +27,8 @@ enum ListPickerEnter {
     Close,
     /// Enter inline editing of the selected value.
     Edit { buffer: String, cursor: usize },
+    /// Flip a checkbox row in place; the picker stays open.
+    Toggle,
 }
 
 /// Handle one key while the generic list picker is open.
@@ -85,7 +87,16 @@ async fn process_list_picker(
         KeyCode::PageUp => picker.scroll_offset = picker.scroll_offset.saturating_sub(5),
         KeyCode::PageDown => picker.scroll_offset = picker.scroll_offset.saturating_add(5),
         KeyCode::Esc => return ListPickerOutcome::Close,
-        KeyCode::Enter => {
+        // Space only means "Enter" on a checkbox row; elsewhere it stays inert so
+        // a stray keypress cannot commit a selection.
+        code if code == KeyCode::Enter
+            || (code == KeyCode::Char(' ')
+                && picker
+                    .entries
+                    .get(picker.selected)
+                    .and_then(|e| e.checkbox)
+                    .is_some()) =>
+        {
             // Compute the commit decision first so the immutable borrow of
             // `picker` ends before the arms below mutate it.
             let enter = enter_list_picker(app, &picker).await;
@@ -95,6 +106,15 @@ async fn process_list_picker(
                     picker.editing = true;
                     picker.edit_buffer = buffer;
                     picker.edit_cursor = cursor;
+                }
+                ListPickerEnter::Toggle => {
+                    // Reflect the new state on the row just toggled and keep the
+                    // picker open for further choices.
+                    if let Some(state) =
+                        picker.entries.get(picker.selected).and_then(|e| e.checkbox)
+                    {
+                        picker.entries[picker.selected].checkbox = Some(!state);
+                    }
                 }
             }
         }
@@ -155,6 +175,13 @@ async fn enter_list_picker(app: &mut App, picker: &ListPicker) -> ListPickerEnte
             ListPickerEnter::Close
         }
         ListPickerKind::Mmproj => {
+            // The checkbox row toggles the offload option in place instead of
+            // committing a projector.
+            if value == crate::tui::settings::MMPROJ_NO_OFFLOAD_VALUE {
+                app.settings.mmproj_no_offload = !app.settings.mmproj_no_offload;
+                mark_settings_dirty(app, true);
+                return ListPickerEnter::Toggle;
+            }
             // "None" carries an empty value. A path is accepted even when it
             // does not exist yet: the config validator reports missing paths,
             // and a download may still be in flight, so warn instead of

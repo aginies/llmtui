@@ -884,8 +884,65 @@ fn test_mmproj_flag_when_set_and_file_exists() {
 
     assert!(display.contains("--mmproj"));
     assert!(display.contains(mmproj.to_string_lossy().as_ref()));
+    // The projector offload flag defaults to on.
+    assert!(display.contains("--no-mmproj-offload"));
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn test_mmproj_no_offload_disabled_omits_flag() {
+    let dir = std::env::temp_dir().join("llm-manager-mmproj-nooff-off");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mmproj = dir.join("mmproj-F16.gguf");
+    std::fs::write(&mmproj, b"not really a gguf").unwrap();
+
+    let binary = PathBuf::from("/usr/bin/llama-server");
+    let model = make_model("/models/test.gguf", "test", "Test");
+    let mut settings = make_settings();
+    settings.mmproj = Some(mmproj.clone());
+    settings.mmproj_no_offload = false;
+    let config = make_config();
+
+    let (_cmd, display) = build_server_cmd(
+        &binary,
+        Some(&model),
+        &settings,
+        &config,
+        ServerMode::Normal,
+        0,
+        false,
+    );
+
+    // The projector is still passed, only the offload flag is gone.
+    assert!(display.contains("--mmproj"));
+    assert!(!display.contains("--no-mmproj-offload"));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn test_mmproj_no_offload_not_passed_without_projector() {
+    // The option is on by default, but without a projector there is nothing to
+    // offload: llama-server must not receive the flag.
+    let binary = PathBuf::from("/usr/bin/llama-server");
+    let model = make_model("/models/test.gguf", "test", "Test");
+    let settings = make_settings();
+    assert!(settings.mmproj_no_offload, "default must be enabled");
+    assert!(settings.mmproj.is_none());
+    let config = make_config();
+
+    let (_cmd, display) = build_server_cmd(
+        &binary,
+        Some(&model),
+        &settings,
+        &config,
+        ServerMode::Normal,
+        0,
+        false,
+    );
+
+    assert!(!display.contains("--no-mmproj-offload"));
 }
 
 #[test]
@@ -907,4 +964,6 @@ fn test_mmproj_skipped_when_path_missing() {
     );
 
     assert!(!display.contains("--mmproj"));
+    // A missing path also drops the offload flag: no projector is loaded.
+    assert!(!display.contains("--no-mmproj-offload"));
 }

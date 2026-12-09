@@ -45,6 +45,9 @@ pub struct ListPickerEntry {
     pub secondary: Option<String>,
     /// Value committed on Enter. Defaults to `primary`.
     pub value: String,
+    /// Checkbox row: `Some(state)` renders a `[x]`/`[ ]` box before the label
+    /// and toggles on Enter instead of committing. `None` = plain row.
+    pub checkbox: Option<bool>,
 }
 
 impl ListPickerEntry {
@@ -55,6 +58,7 @@ impl ListPickerEntry {
             primary: primary.clone(),
             secondary: None,
             value: value.into(),
+            checkbox: None,
         }
     }
 }

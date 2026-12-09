@@ -344,6 +344,11 @@ fn build_generation_args(
     if let Some(ref mmproj) = settings.mmproj {
         if mmproj.exists() {
             args.push(arg_kv("mmproj", mmproj.display().to_string()));
+            // Keep the projector in system RAM instead of VRAM. Only meaningful
+            // with a projector, so it is emitted alongside --mmproj.
+            if settings.mmproj_no_offload {
+                args.push(arg_neg("mmproj-offload"));
+            }
         } else {
             tracing::warn!(
                 "mmproj path does not exist, skipping --mmproj: {}",

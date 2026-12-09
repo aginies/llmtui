@@ -258,6 +258,7 @@ pub struct ModelOverride {
     pub lora: Option<PathBuf>,
     pub lora_scaled: Option<(PathBuf, f32)>,
     pub mmproj: Option<PathBuf>,
+    pub mmproj_no_offload: Option<bool>,
     pub rpc: Option<String>,
     pub embedding: Option<bool>,
     pub kv_cache_offload: Option<bool>,
@@ -384,6 +385,7 @@ impl ModelOverride {
             lora: s.lora.clone(),
             lora_scaled: s.lora_scaled.clone(),
             mmproj: s.mmproj.clone(),
+            mmproj_no_offload: Some(s.mmproj_no_offload),
             rpc: Some(s.rpc.clone()),
             embedding: Some(s.embedding),
             kv_cache_offload: Some(s.kv_cache_offload),
@@ -455,6 +457,7 @@ impl ModelOverride {
             numa,
             uniform_cache,
             kv_cache_offload,
+            mmproj_no_offload,
             threads,
             threads_batch,
             parallel,
@@ -783,6 +786,10 @@ pub struct DefaultParams {
     /// Required by vision models; None disables the flag.
     #[serde(default)]
     pub mmproj: Option<PathBuf>,
+    /// Keep the multimodal projector out of VRAM (`--no-mmproj-offload`).
+    /// Only passed when `mmproj` is set. Default: true.
+    #[serde(default = "default_mmproj_no_offload")]
+    pub mmproj_no_offload: bool,
     #[serde(default)]
     pub rpc: String,
     #[serde(default)]
@@ -1018,6 +1025,9 @@ fn default_uniform_cache() -> bool {
 fn default_kv_cache_offload() -> bool {
     true
 }
+fn default_mmproj_no_offload() -> bool {
+    true
+}
 fn default_parallel() -> u32 {
     1
 }
@@ -1153,6 +1163,7 @@ impl Default for DefaultParams {
             lora: None,
             lora_scaled: None,
             mmproj: None,
+            mmproj_no_offload: default_mmproj_no_offload(),
             rpc: String::new(),
             embedding: false,
             flash_attn: default_flash_attn(),
@@ -1318,6 +1329,7 @@ impl Config {
             "lora",
             "lora_scaled",
             "mmproj",
+            "mmproj_no_offload",
             "rpc",
             "embedding",
             "flash_attn",
@@ -1419,6 +1431,7 @@ impl Config {
             "lora",
             "lora_scaled",
             "mmproj",
+            "mmproj_no_offload",
             "rpc",
             "embedding",
             "kv_cache_offload",

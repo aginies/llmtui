@@ -113,6 +113,16 @@ enum Cli {
         /// Required by vision models; overrides the value from the config file.
         #[arg(long)]
         mmproj: Option<String>,
+
+        /// Keep the multimodal projector in system RAM instead of VRAM
+        /// (passed to llama-server as --no-mmproj-offload).
+        #[arg(long)]
+        mmproj_no_offload: bool,
+
+        /// Let llama-server place the multimodal projector in VRAM (the
+        /// opposite of --no-mmproj-offload).
+        #[arg(long)]
+        mmproj_offload: bool,
     },
 }
 
@@ -138,6 +148,8 @@ async fn main() -> Result<()> {
             tls_cert,
             tls_key,
             mmproj,
+            mmproj_no_offload,
+            mmproj_offload,
         } => {
             // For serve mode, log to stdout or file
             if let Some(path) = &log_file {
@@ -182,6 +194,15 @@ async fn main() -> Result<()> {
                 tls_cert,
                 tls_key,
                 mmproj,
+                // Two flags resolve to one tri-state: absent = keep the config
+                // value, --no-mmproj-offload = on, --mmproj-offload = off.
+                mmproj_no_offload: if mmproj_no_offload {
+                    Some(true)
+                } else if mmproj_offload {
+                    Some(false)
+                } else {
+                    None
+                },
                 log_file: log_file.clone(),
             })
             .await?;

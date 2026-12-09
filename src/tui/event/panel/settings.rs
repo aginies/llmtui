@@ -297,12 +297,18 @@ pub fn handle_settings_key(app: &mut App, key: crossterm::event::KeyEvent) {
         && app.settings_state.settings_edit_buffer.is_empty()
     {
         let model_dir = app.selected_model().and_then(|m| m.path.parent());
-        let entries = settings::mmproj_entries(model_dir, &app.config.models_dirs);
+        let entries = settings::mmproj_entries(
+            model_dir,
+            &app.config.models_dirs,
+            app.settings.mmproj_no_offload,
+        );
         let selected = match app.settings.mmproj.as_deref() {
-            None => 0, // "None" is first
+            // No projector yet: land on the checkbox row so the offload option
+            // is one Enter away.
+            None => 1,
             Some(p) => {
                 let want = p.to_string_lossy().to_string();
-                entries.iter().position(|e| e.value == want).unwrap_or(0)
+                entries.iter().position(|e| e.value == want).unwrap_or(1)
             }
         };
         app.list_picker = Some(ListPicker {

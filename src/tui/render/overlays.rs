@@ -363,10 +363,17 @@ fn render_list_picker(f: &mut Frame, area: Rect, picker: &mut ListPicker, backen
             } else {
                 Style::default().fg(WHITE)
             };
-            let mut line = vec![
-                Span::styled(marker, Style::default().fg(ACCENT)),
-                Span::styled(e.primary.clone(), style),
-            ];
+            // Checkbox rows (e.g. the MMProj picker's "No offload") render a
+            // `[x]`/`[ ]` box before the label, like the GPU device picker.
+            let mut line = vec![Span::styled(marker, Style::default().fg(ACCENT))];
+            if let Some(checked) = e.checkbox {
+                line.push(Span::styled(
+                    if checked { "[x]" } else { "[ ]" },
+                    Style::default().fg(if checked { GREEN } else { DIM_GRAY }),
+                ));
+                line.push(Span::raw(" "));
+            }
+            line.push(Span::styled(e.primary.clone(), style));
             if let Some(sec) = &e.secondary {
                 line.push(Span::raw("  "));
                 line.push(Span::styled(sec.clone(), Style::default().fg(DIM_GRAY)));

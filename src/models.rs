@@ -178,6 +178,7 @@ impl std::hash::Hash for ModelSettings {
             scale.to_bits().hash(state);
         }
         self.mmproj.hash(state);
+        self.mmproj_no_offload.hash(state);
         self.rpc.hash(state);
         self.embedding.hash(state);
         self.flash_attn.hash(state);
@@ -368,6 +369,7 @@ impl From<crate::config::DefaultParams> for ModelSettings {
             lora: dp.lora,
             lora_scaled: dp.lora_scaled,
             mmproj: dp.mmproj,
+            mmproj_no_offload: dp.mmproj_no_offload,
             rpc: dp.rpc,
             embedding: dp.embedding,
             flash_attn: dp.flash_attn,
@@ -1044,6 +1046,10 @@ pub struct ModelSettings {
     /// Path to a multimodal projector (`--mmproj`). Required by vision models
     /// (qwen2-vl, gemma-3, llama-4, ...). None = not passed to llama-server.
     pub mmproj: Option<PathBuf>,
+    /// Keep the multimodal projector out of VRAM (`--no-mmproj-offload`). Only
+    /// meaningful together with `mmproj`; the flag is dropped when no projector
+    /// is configured. Default: true.
+    pub mmproj_no_offload: bool,
     /// RPC servers.
     pub rpc: String,
     /// Restrict to embedding use case.
@@ -3242,8 +3248,8 @@ mod field_count_tests {
         let s = ModelSettings::default();
         let field_count = count_model_settings_fields(&s);
         assert_eq!(
-            field_count, 78,
-            "ModelSettings has {} fields (expected 78). \
+            field_count, 79,
+            "ModelSettings has {} fields (expected 79). \
         Update the checklist at src/models.rs:665 and all locations listed there.",
             field_count
         );
@@ -3281,6 +3287,7 @@ mod field_count_tests {
             &s.lora,
             &s.lora_scaled,
             &s.mmproj,
+            &s.mmproj_no_offload,
             &s.rpc,
             &s.embedding,
             &s.flash_attn,
@@ -3336,7 +3343,7 @@ mod field_count_tests {
             &s.draft_tokens,
             &s.tags,
         );
-        78
+        79
     }
 
     /// Verify that is_dirty() uses derived PartialEq (compiler-enforced).
