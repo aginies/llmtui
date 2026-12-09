@@ -45,6 +45,7 @@ pub use confirmation::ConfirmationHandler;
 pub use ctx_proposal_picker::CtxProposalPickerHandler;
 pub use dashboard_picker::DashboardPickerHandler;
 pub use dashboard_url::DashboardUrlHandler;
+pub use directory_picker::DirectoryPickerHandler;
 pub use gguf_naming::GgufNamingHandler;
 pub use gpu_device_picker::GpuDevicePickerHandler;
 pub use host_picker::HostPickerHandler;
@@ -102,6 +103,7 @@ impl OverlayRegistry {
             Box::new(GgufNamingHandler),
             Box::new(WebSearchPickerHandler),
             Box::new(LlamaServerPickerHandler),
+            Box::new(DirectoryPickerHandler),
         ];
 
         Self { handlers }
@@ -113,6 +115,16 @@ impl OverlayRegistry {
                 handler.handle(app, key).await;
                 return true;
             }
+        }
+        // Safety net: a GlobalMode with no handler would swallow every key that
+        // is gated on `GlobalMode::Normal` (Tab, Ctrl+Space, "/") with nothing
+        // drawn to explain it. Drop back to Normal instead of wedging.
+        if app.ui.global_mode != GlobalMode::Normal {
+            app.add_log(
+                "Unhandled overlay mode; returned to normal mode. This is a bug.",
+                crate::config::LogLevel::Warning,
+            );
+            app.ui.global_mode = GlobalMode::Normal;
         }
         false
     }

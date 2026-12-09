@@ -748,7 +748,11 @@ pub fn get_info_lines(app: &mut App, width: u16) -> Vec<Line<'static>> {
                 Some(model) => {
                     let key = model.path.to_string_lossy().to_string();
                     let cached_meta = app.search.gguf_metadata_cache.get(&key);
-                    let pairs = info::render_model_lines(model, cached_meta);
+                    let pairs = info::render_model_lines(
+                        model,
+                        cached_meta,
+                        app.settings.mmproj.as_deref(),
+                    );
                     let display_name = model.display_name.clone();
                     let value_width = width.saturating_sub(7);
                     let path_str = model.path.to_string_lossy().to_string();

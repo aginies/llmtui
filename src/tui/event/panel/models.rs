@@ -27,19 +27,29 @@ pub async fn handle_models_key(app: &mut App, key: crossterm::event::KeyEvent) {
             }
             // 'b' → open directory picker to browse for GGUF files
             KeyCode::Char('b') => {
+                let start = std::env::current_dir().unwrap_or_default();
+                let entries =
+                    crate::tui::event::overlay::directory_picker::browse_dir(&start, true);
                 app.ui.global_mode = GlobalMode::DirectoryPicker {
                     title: crate::t!("models.empty_browse_title").to_string(),
+                    entries,
                     selected: 0,
-                    current_path: std::env::current_dir().unwrap_or_default(),
+                    scroll_offset: 0,
+                    current_path: start,
                     confirm_action: true,
                 };
             }
             // 'd' → add models directory
             KeyCode::Char('d') => {
+                let start = std::env::current_dir().unwrap_or_default();
+                let entries =
+                    crate::tui::event::overlay::directory_picker::browse_dir(&start, false);
                 app.ui.global_mode = GlobalMode::DirectoryPicker {
                     title: crate::t!("models.empty_dir_title").to_string(),
+                    entries,
                     selected: 0,
-                    current_path: std::env::current_dir().unwrap_or_default(),
+                    scroll_offset: 0,
+                    current_path: start,
                     confirm_action: false,
                 };
             }

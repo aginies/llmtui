@@ -11,7 +11,10 @@ use llm_manager::LoadProgress;
 use llm_manager::backend::server::ServerHandle;
 use llm_manager::config::Config;
 use llm_manager::models::*;
-use llm_manager::tui::app::{ActivePanel, App, ConfirmationKind, GlobalMode, ModelsMode};
+use llm_manager::tui::app::{
+    ActivePanel, App, ConfirmationKind, GlobalMode, ListPicker, ListPickerEntry, ListPickerKind,
+    ModelsMode,
+};
 use llm_manager::tui::event::handle_key;
 use llm_manager::tui::i18n;
 
@@ -2220,4 +2223,133 @@ async fn test_models_u_clears_failed_model() {
         Some(ModelState::Available)
     ));
     assert!(app.pending.active_model_hint_dirty);
+}
+
+// ── MMProj (multimodal projector) picker ────────────────────────
+
+/// Index of the `mmproj` field in the expert-mode field list.
+fn mmproj_idx(app: &App) -> usize {
+    llm_manager::tui::settings::filtered_fields(true, &app.settings)
+        .iter()
+        .position(|f| f.id == "mmproj")
+        .expect("mmproj field present in expert mode")
+}
+
+#[tokio::test]
+async fn test_mmproj_enter_opens_picker() {
+    let mut app = make_app();
+    app.ui.active_panel = ActivePanel::LlmSettings;
+    app.settings_state.expert_mode = true;
+    app.settings_state.settings_selected_idx = mmproj_idx(&app);
+
+    let key = make_key(KeyCode::Enter);
+    handle_key(&mut app, key).await;
+
+    let picker = app.list_picker.expect("mmproj picker opened");
+    assert_eq!(picker.kind, ListPickerKind::Mmproj);
+    // "None" is always first.
+    assert!(!picker.entries.is_empty());
+    assert_eq!(picker.selected, 0);
+}
+
+#[tokio::test]
+async fn test_mmproj_picker_is_rooted_at_the_model_directory() {
+    let dir = std::env::temp_dir().join(format!(
+        "llm-manager-mmproj-dir-root-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let projector = dir.join("mmproj-F16.gguf");
+    std::fs::write(&projector, b"x").expect("write projector");
+
+    let mut app = make_app();
+    app.ui.active_panel = ActivePanel::LlmSettings;
+    app.settings_state.expert_mode = true;
+    // The selected model sits next to the projector.
+    app.models = vec![DiscoveredModel {
+        path: dir.join("Qwen2-VL-Q4_K_M.gguf"),
+        name: "Qwen2-VL-Q4_K_M.gguf".into(),
+        file_size: 1000,
+        display_name: "Qwen2-VL-Q4_K_M.gguf".into(),
+        pipeline_tag: None,
+        capabilities: vec![],
+    }];
+    app.selected_model_idx = Some(0);
+    app.settings_state.settings_selected_idx = mmproj_idx(&app);
+
+    handle_key(&mut app, make_key(KeyCode::Enter)).await;
+
+    let picker = app.list_picker.expect("mmproj picker opened");
+    assert_eq!(picker.kind, ListPickerKind::Mmproj);
+    let values: Vec<&str> = picker.entries.iter().map(|e| e.value.as_str()).collect();
+    assert!(
+        values.contains(&projector.to_string_lossy().as_ref()),
+        "the sibling projector is offered: {values:?}"
+    );
+    // The model's own directory is scanned first, so it leads the list.
+    assert_eq!(picker.entries[1].primary, "mmproj-F16.gguf");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn test_mmproj_picker_selecting_none_clears() {
+    let mut app = make_app();
+    app.settings.mmproj = Some(std::path::PathBuf::from("/models/mmproj-F16.gguf"));
+    app.list_picker = Some(ListPicker {
+        kind: ListPickerKind::Mmproj,
+        entries: vec![ListPickerEntry::with_value("None", String::new())],
+        selected: 0,
+        ..Default::default()
+    });
+
+    let key = make_key(KeyCode::Enter);
+    handle_key(&mut app, key).await;
+
+    assert_eq!(app.settings.mmproj, None);
+    assert!(app.list_picker.is_none(), "picker closes on commit");
+}
+
+#[tokio::test]
+async fn test_mmproj_picker_selecting_file_sets_path() {
+    let mut app = make_app();
+    let path = std::env::temp_dir().join("llm-manager-mmproj-pick-test.gguf");
+    std::fs::write(&path, b"x").expect("write temp file");
+
+    app.list_picker = Some(ListPicker {
+        kind: ListPickerKind::Mmproj,
+        entries: vec![
+            ListPickerEntry::with_value("None", String::new()),
+            ListPickerEntry {
+                primary: "mmproj-F16.gguf".into(),
+                secondary: Some("1.0 B".into()),
+                value: path.to_string_lossy().to_string(),
+            },
+        ],
+        selected: 1,
+        ..Default::default()
+    });
+
+    let key = make_key(KeyCode::Enter);
+    handle_key(&mut app, key).await;
+
+    assert_eq!(app.settings.mmproj.as_deref(), Some(path.as_path()));
+    assert!(app.list_picker.is_none());
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn test_mmproj_ctrl_e_clears() {
+    let mut app = make_app();
+    app.ui.active_panel = ActivePanel::LlmSettings;
+    app.settings_state.expert_mode = true;
+    app.settings_state.settings_selected_idx = mmproj_idx(&app);
+    app.settings.mmproj = Some(std::path::PathBuf::from("/models/mmproj-F16.gguf"));
+
+    let key = make_key_with_mod(KeyCode::Char('e'), KeyModifiers::CONTROL);
+    handle_key(&mut app, key).await;
+
+    assert_eq!(app.settings.mmproj, None);
 }

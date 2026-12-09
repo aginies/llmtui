@@ -43,6 +43,8 @@ default:
   # ... more settings
 ```
 
+`models_dirs` lists the directories the Models panel scans for GGUF files. While the panel is empty it offers two shortcuts: **`b`** browses the filesystem for a GGUF file to load, and **`d`** browses for a directory to append to `models_dirs`.
+
 You can specify a custom config path with `--config`:
 
 ```bash

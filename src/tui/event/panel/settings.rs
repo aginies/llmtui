@@ -290,6 +290,31 @@ pub fn handle_settings_key(app: &mut App, key: crossterm::event::KeyEvent) {
         return;
     }
 
+    // MMProj: open the projector picker on Enter, rooted at the selected
+    // model's own directory so its sibling projector is listed first.
+    if field_id == Some("mmproj")
+        && key.code == KeyCode::Enter
+        && app.settings_state.settings_edit_buffer.is_empty()
+    {
+        let model_dir = app.selected_model().and_then(|m| m.path.parent());
+        let entries = settings::mmproj_entries(model_dir, &app.config.models_dirs);
+        let selected = match app.settings.mmproj.as_deref() {
+            None => 0, // "None" is first
+            Some(p) => {
+                let want = p.to_string_lossy().to_string();
+                entries.iter().position(|e| e.value == want).unwrap_or(0)
+            }
+        };
+        app.list_picker = Some(ListPicker {
+            kind: ListPickerKind::Mmproj,
+            entries,
+            selected,
+            ..Default::default()
+        });
+        mark_settings_dirty(app, false);
+        return;
+    }
+
     // GPU Devices: open the multi-select picker on Enter. Devices are listed
     // asynchronously (llama-server --list-devices) and filled in via the
     // pending channel.

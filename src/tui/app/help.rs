@@ -305,6 +305,10 @@ impl App {
                     Span::raw(format!("  {}", crate::t!("field.help.chat_template"))),
                 ]),
                 Line::from(vec![
+                    Span::styled("MMProj", y),
+                    Span::raw(format!("  {}", crate::t!("field.help.mmproj"))),
+                ]),
+                Line::from(vec![
                     Span::styled("Flash Attention", y),
                     Span::raw(format!("  {}", crate::t!("field.help.flash_attn"))),
                 ]),

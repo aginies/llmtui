@@ -1,11 +1,14 @@
 use crate::config::Profile;
 use crate::models::{CacheQuantType, GpuLayersMode, LoadMode, ModelSettings, NumMode, SplitMode};
+use crate::tui::app::ListPickerEntry;
 use crate::tui::colors::*;
-use crate::tui::format_context_k;
+use crate::tui::{format_context_k, format_size};
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 // ── Function pointer types (zero-cost, no dynamic dispatch) ──────────────────
 
@@ -217,6 +220,20 @@ fn toggle_cache_type_v(settings: &mut ModelSettings) {
 fn clear_tensor_split(settings: &mut ModelSettings) {
     settings.tensor_split.clear();
 }
+fn clear_mmproj(settings: &mut ModelSettings) {
+    settings.mmproj = None;
+}
+
+/// Display for the `mmproj` field: the file name when set, "None" otherwise.
+fn format_mmproj_display(s: &ModelSettings) -> String {
+    match s.mmproj.as_ref() {
+        Some(p) => p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| p.to_string_lossy().to_string()),
+        None => crate::t!("dialog.mmproj.none").to_string(),
+    }
+}
 fn toggle_expert_count(settings: &mut ModelSettings) {
     settings.expert_count = match settings.expert_count {
         0 => 1,
@@ -422,6 +439,27 @@ pub fn all_fields() -> Vec<SettingField> {
             toggle_auto_chat_template,
             "Select chat template: Auto (detect) uses GGUF architecture metadata, specific template names use llama.cpp built-in templates, Select a Template file picks a .jinja file from any directory, None disables template. Press Enter to open picker.",
         ),
+        {
+            let mut f = expert_field(
+                "mmproj",
+                "MMProj",
+                "Loading",
+                format_mmproj_display,
+                |s, c| s.mmproj != c.mmproj,
+                |_, _, _| {},
+                |s, buf| {
+                    let t = buf.trim();
+                    s.mmproj = if t.is_empty() {
+                        None
+                    } else {
+                        Some(std::path::PathBuf::from(t))
+                    };
+                },
+                "Multimodal projector file (--mmproj), required by vision models. Press Enter to open the picker (discovered projectors + manual entry). Ctrl+E clears the value.",
+            );
+            f.ctrl_e_toggle = Some(clear_mmproj);
+            f
+        },
         expert_field(
             "load_mode",
             "Load Mode",
@@ -1131,6 +1169,59 @@ pub fn is_valid_tensor_split(s: &str) -> bool {
         .all(|p| p.parse::<f64>().is_ok_and(|v| v >= 0.0))
 }
 
+// ── MMProj (multimodal projector) picker ─────────────────────────────────
+
+/// Build the mmproj picker entries.
+///
+/// Returns `["None", <one entry per discovered projector>...]`.
+///
+/// The selected model's own directory is scanned first — a projector almost
+/// always sits beside the weights it belongs to — then every configured
+/// `models_dirs` entry, so a projector kept elsewhere stays reachable now that
+/// there is no free-text entry. Candidates are `*mmproj*.gguf`, deduplicated
+/// by path across both roots.
+pub fn mmproj_entries(model_dir: Option<&Path>, models_dirs: &[PathBuf]) -> Vec<ListPickerEntry> {
+    let mut entries = vec![ListPickerEntry::with_value(
+        crate::t!("dialog.mmproj.none"),
+        String::new(),
+    )];
+    let mut seen = HashSet::new();
+
+    if let Some(dir) = model_dir {
+        push_mmproj_files(&mut entries, dir, &mut seen);
+    }
+    for dir in models_dirs {
+        push_mmproj_files(&mut entries, dir, &mut seen);
+    }
+    entries
+}
+
+/// Append the projectors found under `dir`, skipping paths already added from
+/// an earlier root.
+fn push_mmproj_files(entries: &mut Vec<ListPickerEntry>, dir: &Path, seen: &mut HashSet<PathBuf>) {
+    let found =
+        crate::tui::event::overlay::directory_picker::scan_files_recursive(dir, &is_mmproj_gguf);
+    for file in found {
+        if seen.insert(file.path.clone()) {
+            entries.push(ListPickerEntry {
+                primary: file.display,
+                secondary: Some(format_size(file.size)),
+                value: file.path.to_string_lossy().to_string(),
+            });
+        }
+    }
+}
+
+/// A candidate projector: a `.gguf` whose file name marks it as a projector.
+fn is_mmproj_gguf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(crate::models::is_mmproj_filename)
+}
+
 // ── Simple helper for the server settings panel (tabbed.rs) ──────────────────
 
 /// Render a single setting line for the server settings panel.
@@ -1595,5 +1686,172 @@ mod tests {
         // Idempotent: clearing an already-empty value stays empty.
         toggle(&mut s);
         assert_eq!(s.tensor_split, "");
+    }
+
+    // ── MMProj field ─────────────────────────────────────────────────
+
+    #[test]
+    fn mmproj_field_is_expert_only() {
+        let s = ModelSettings::default();
+        assert!(
+            !filtered_fields(false, &s).iter().any(|f| f.id == "mmproj"),
+            "mmproj must be hidden outside expert mode"
+        );
+        assert!(
+            filtered_fields(true, &s).iter().any(|f| f.id == "mmproj"),
+            "mmproj must be visible in expert mode"
+        );
+    }
+
+    #[test]
+    fn mmproj_field_display_and_dirty() {
+        let fields = all_fields();
+        let f = fields
+            .iter()
+            .find(|f| f.id == "mmproj")
+            .expect("mmproj field");
+
+        let mut s = ModelSettings::default();
+        assert_eq!(f.display(&s), crate::t!("dialog.mmproj.none"));
+        assert!(!f.is_dirty(&s, &ModelSettings::default()));
+
+        s.mmproj = Some(PathBuf::from("/models/qwen2-vl/mmproj-F16.gguf"));
+        // Display shows the file name, not the full path.
+        assert_eq!(f.display(&s), "mmproj-F16.gguf");
+        assert!(f.is_dirty(&s, &ModelSettings::default()));
+
+        // Same path => not dirty.
+        assert!(!f.is_dirty(&s, &s));
+    }
+
+    #[test]
+    fn mmproj_apply_edit_parses_path_and_clears_on_empty() {
+        let fields = all_fields();
+        let f = fields
+            .iter()
+            .find(|f| f.id == "mmproj")
+            .expect("mmproj field");
+
+        let mut s = ModelSettings::default();
+        f.apply_edit(&mut s, "  /models/mmproj-F16.gguf  ");
+        assert_eq!(
+            s.mmproj.as_deref(),
+            Some(Path::new("/models/mmproj-F16.gguf"))
+        );
+
+        // Whitespace-only clears the value.
+        f.apply_edit(&mut s, "   ");
+        assert_eq!(s.mmproj, None);
+    }
+
+    #[test]
+    fn mmproj_ctrl_e_clears_value() {
+        let fields = all_fields();
+        let f = fields
+            .iter()
+            .find(|f| f.id == "mmproj")
+            .expect("mmproj field");
+        let toggle = f.ctrl_e_toggle.expect("mmproj ctrl_e_toggle wired");
+
+        let mut s = ModelSettings::default();
+        s.mmproj = Some(PathBuf::from("/models/mmproj-F16.gguf"));
+        toggle(&mut s);
+        assert_eq!(s.mmproj, None);
+
+        // Idempotent.
+        toggle(&mut s);
+        assert_eq!(s.mmproj, None);
+    }
+
+    #[test]
+    fn mmproj_entries_without_any_root_is_just_none() {
+        // No model selected and no models dirs => nothing to offer but "None".
+        let entries = mmproj_entries(None, &[]);
+        assert_eq!(entries.len(), 1, "entries: {:#?}", entries);
+        assert_eq!(entries[0].primary, crate::t!("dialog.mmproj.none"));
+        assert_eq!(entries[0].value, "");
+    }
+
+    #[test]
+    fn mmproj_entries_scans_model_dir_first_and_dedupes() {
+        let base =
+            std::env::temp_dir().join(format!("llm-manager-mmproj-root-{}", std::process::id()));
+        let model_dir = base.join("model");
+        let other = base.join("other");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&model_dir).expect("create model dir");
+        std::fs::create_dir_all(&other).expect("create other dir");
+        std::fs::write(model_dir.join("mmproj-A.gguf"), b"x").expect("write");
+        std::fs::write(other.join("mmproj-B.gguf"), b"y").expect("write");
+
+        // The model's own directory comes first, then models_dirs.
+        let entries = mmproj_entries(Some(&model_dir), &[other.clone()]);
+        assert_eq!(entries.len(), 3, "entries: {:#?}", entries);
+        assert_eq!(entries[1].primary, "mmproj-A.gguf");
+        assert_eq!(entries[2].primary, "mmproj-B.gguf");
+
+        // The model dir alone is enough; models_dirs may be empty.
+        let entries = mmproj_entries(Some(&model_dir), &[]);
+        assert_eq!(entries.len(), 2, "entries: {:#?}", entries);
+        assert_eq!(entries[1].primary, "mmproj-A.gguf");
+
+        // The same directory as both roots must not be listed twice.
+        let entries = mmproj_entries(Some(&model_dir), &[model_dir.clone()]);
+        assert_eq!(entries.len(), 2, "entries: {:#?}", entries);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mmproj_entries_finds_projectors_recursively() {
+        let dir =
+            std::env::temp_dir().join(format!("llm-manager-mmproj-test-{}", std::process::id()));
+        let nested = dir.join("Qwen").join("Vision");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&nested).expect("create temp tree");
+        std::fs::write(dir.join("mmproj-F16.gguf"), b"x").expect("write");
+        std::fs::write(nested.join("mmproj-model-f16.gguf"), b"yy").expect("write");
+        // Not a projector: must be ignored.
+        std::fs::write(dir.join("model-Q4_K_M.gguf"), b"zzz").expect("write");
+        // Projector name but wrong extension: must be ignored.
+        std::fs::write(dir.join("mmproj.txt"), b"q").expect("write");
+
+        let entries = mmproj_entries(None, &[dir.clone()]);
+        // "None" + the 2 projectors, and nothing else.
+        assert_eq!(entries.len(), 3, "entries: {:#?}", entries);
+        assert_eq!(entries[0].primary, crate::t!("dialog.mmproj.none"));
+        let mut found: Vec<String> = entries[1..].iter().map(|e| e.primary.clone()).collect();
+        // Same case-insensitive ordering the scanner uses.
+        found.sort_by_key(|s| s.to_lowercase());
+        assert_eq!(
+            found,
+            vec!["mmproj-F16.gguf", "Qwen/Vision/mmproj-model-f16.gguf"]
+        );
+        // Sizes are reported as the secondary label.
+        assert!(entries[1].secondary.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmproj_entries_respects_scan_depth_cap() {
+        use crate::tui::event::overlay::directory_picker::SCAN_MAX_DEPTH;
+
+        let dir =
+            std::env::temp_dir().join(format!("llm-manager-mmproj-depth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Build a tree deeper than the shared scan cap.
+        let mut deep = dir.clone();
+        for i in 0..(SCAN_MAX_DEPTH + 3) {
+            deep = deep.join(format!("d{i}"));
+        }
+        std::fs::create_dir_all(&deep).expect("create deep tree");
+        std::fs::write(deep.join("mmproj-F16.gguf"), b"x").expect("write");
+
+        let entries = mmproj_entries(None, &[dir.clone()]);
+        // The projector is below the depth cap, so only "None" is listed.
+        assert_eq!(entries.len(), 1, "entries: {:#?}", entries);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

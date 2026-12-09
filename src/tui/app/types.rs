@@ -31,6 +31,8 @@ pub enum ListPickerKind {
     SpecType,
     /// Tensor-split preset selector with a trailing manual-entry editor.
     TensorSplit,
+    /// Multimodal projector selector with a trailing manual-entry editor.
+    Mmproj,
 }
 
 /// One selectable row in a [`ListPicker`].
@@ -183,6 +185,19 @@ pub enum ModelsMode {
     Empty,
 }
 
+/// One row of the [`GlobalMode::DirectoryPicker`] browser.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirEntry {
+    /// Name shown to the user. `".."` means "go up one level".
+    pub name: String,
+    /// Absolute path this row points at.
+    pub path: std::path::PathBuf,
+    /// Directories are navigable into; files are the commit target.
+    pub is_dir: bool,
+    /// File size in bytes; meaningless for directories.
+    pub size: u64,
+}
+
 /// Global mode that overlays all panels.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GlobalMode {
@@ -283,7 +298,9 @@ pub enum GlobalMode {
     },
     DirectoryPicker {
         title: String,
+        entries: Vec<DirEntry>,
         selected: usize,
+        scroll_offset: usize,
         current_path: std::path::PathBuf,
         confirm_action: bool,
     },

@@ -23,6 +23,7 @@ pub struct ModelInfoPair {
 pub fn render_model_lines(
     model: &crate::models::DiscoveredModel,
     cached: Option<&crate::models::GgufMetadata>,
+    mmproj: Option<&std::path::Path>,
 ) -> Vec<ModelInfoPair> {
     let mut pairs: Vec<ModelInfoPair> = Vec::new();
 
@@ -131,6 +132,25 @@ pub fn render_model_lines(
                 value_style: GREEN,
             });
         }
+    }
+
+    // Configured multimodal projector. Reported outside the `cached` block so
+    // it shows even before the GGUF header has been parsed.
+    if let Some(path) = mmproj {
+        let missing = !path.exists();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string_lossy().to_string());
+        pairs.push(ModelInfoPair {
+            label: "model_info.mmproj",
+            value: if missing {
+                format!("{name} ({})", crate::t!("model_info.mmproj_missing"))
+            } else {
+                name
+            },
+            value_style: if missing { RED } else { MAGENTA },
+        });
     }
 
     pairs

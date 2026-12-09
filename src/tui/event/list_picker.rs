@@ -103,23 +103,28 @@ async fn process_list_picker(
     ListPickerOutcome::Keep(picker)
 }
 
-/// Commit an edited value (tensor-split manual entry). Returns `true` if the
-/// picker should close.
+/// Commit an edited value (manual entry). Returns `true` if the picker should
+/// close.
 fn commit_edit(app: &mut App, picker: &ListPicker) -> bool {
-    if picker.kind == ListPickerKind::TensorSplit {
-        let value = picker.edit_buffer.trim().to_string();
-        if crate::tui::settings::is_valid_tensor_split(&value) {
-            app.settings.tensor_split = value;
-            mark_settings_dirty(app, true);
-            return true;
-        } else {
-            app.add_log(
-                crate::t!("dialog.tensor_split.invalid").to_string(),
-                LogLevel::Warning,
-            );
+    match picker.kind {
+        ListPickerKind::TensorSplit => {
+            let value = picker.edit_buffer.trim().to_string();
+            if crate::tui::settings::is_valid_tensor_split(&value) {
+                app.settings.tensor_split = value;
+                mark_settings_dirty(app, true);
+                true
+            } else {
+                app.add_log(
+                    crate::t!("dialog.tensor_split.invalid").to_string(),
+                    LogLevel::Warning,
+                );
+                false
+            }
         }
+        // MMProj picks from a scanned file list and has no inline editor, so
+        // there is nothing to commit here.
+        ListPickerKind::Mmproj | ListPickerKind::SpecType => false,
     }
-    false
 }
 
 /// Enter handling, routed by [`ListPickerKind`].
@@ -147,6 +152,26 @@ async fn enter_list_picker(app: &mut App, picker: &ListPicker) -> ListPickerEnte
             }
             app.settings.tensor_split = value;
             mark_settings_dirty(app, true);
+            ListPickerEnter::Close
+        }
+        ListPickerKind::Mmproj => {
+            // "None" carries an empty value. A path is accepted even when it
+            // does not exist yet: the config validator reports missing paths,
+            // and a download may still be in flight, so warn instead of
+            // rejecting.
+            app.settings.mmproj = if value.is_empty() {
+                None
+            } else {
+                let path = std::path::PathBuf::from(&value);
+                if !path.exists() {
+                    app.add_log(
+                        crate::t_fmt!("dialog.mmproj.missing", path.to_string_lossy().to_string()),
+                        LogLevel::Warning,
+                    );
+                }
+                Some(path)
+            };
+            mark_settings_dirty(app, false);
             ListPickerEnter::Close
         }
     }

@@ -11,7 +11,7 @@ use super::App;
 use super::onboarding;
 use crate::backend::hardware::GpuVendor;
 use crate::models::Backend;
-use crate::tui::app::{ConfirmationKind, GlobalMode, ListPicker, ListPickerKind};
+use crate::tui::app::{ConfirmationKind, DirEntry, GlobalMode, ListPicker, ListPickerKind};
 use crate::tui::colors::*;
 use crate::tui::format_bench_params;
 use crate::tui::format_context_k;
@@ -252,6 +252,7 @@ fn list_picker_title(picker: &ListPicker) -> &'static str {
     match picker.kind {
         ListPickerKind::SpecType => crate::t!("dialog.spec.title"),
         ListPickerKind::TensorSplit => crate::t!("dialog.tensor_split.title"),
+        ListPickerKind::Mmproj => crate::t!("dialog.mmproj.title"),
     }
 }
 
@@ -274,6 +275,7 @@ fn list_picker_help(picker: &ListPicker) -> Option<Line<'static>> {
         match picker.kind {
             ListPickerKind::SpecType => crate::t!("dialog.spec.help"),
             ListPickerKind::TensorSplit => crate::t!("dialog.tensor_split.help"),
+            ListPickerKind::Mmproj => crate::t!("dialog.mmproj.help"),
         }
     };
     Some(Line::from(Span::styled(msg, Style::default().fg(ACCENT))))
@@ -630,6 +632,28 @@ pub fn render_overlays(f: &mut Frame, app: &mut App) -> bool {
 
     if let GlobalMode::ChatTemplateFilePicker { entries, selected } = &app.ui.global_mode {
         render_chat_template_file_picker(f, f.area(), app, entries, *selected);
+        return true;
+    }
+
+    if let GlobalMode::DirectoryPicker {
+        title,
+        entries,
+        selected,
+        scroll_offset,
+        current_path,
+        confirm_action,
+    } = &mut app.ui.global_mode
+    {
+        render_directory_picker(
+            f,
+            f.area(),
+            title,
+            entries,
+            *selected,
+            scroll_offset,
+            current_path,
+            *confirm_action,
+        );
         return true;
     }
 
@@ -4190,6 +4214,102 @@ fn render_chat_template_file_picker(
         picker_lines,
         None,
         None,
+    );
+}
+
+/// The interactive directory browser behind the `b` / `d` keys of the empty
+/// Models panel: one directory at a time, so the user can walk the filesystem.
+#[allow(clippy::too_many_arguments)]
+fn render_directory_picker(
+    f: &mut Frame,
+    area: Rect,
+    title: &str,
+    entries: &[DirEntry],
+    selected: usize,
+    scroll_offset: &mut usize,
+    current_path: &std::path::Path,
+    show_files: bool,
+) {
+    let title_span = Span::styled(
+        title.to_string(),
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    );
+
+    if entries.is_empty() {
+        render_picker_popup(
+            f,
+            area,
+            title_span,
+            None,
+            vec![Line::from(Span::styled(
+                crate::t!("dialog.directory_picker.empty"),
+                Style::default().fg(RED),
+            ))],
+            None,
+            None,
+        );
+        return;
+    }
+
+    let blocks: Vec<Vec<Line>> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let is_selected = i == selected;
+            let name_style = if is_selected {
+                Style::default()
+                    .fg(BLACK)
+                    .bg(ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else if e.is_dir {
+                Style::default().fg(BLUE)
+            } else {
+                Style::default().fg(WHITE)
+            };
+            let mut spans = vec![
+                Span::styled(
+                    if is_selected { "> " } else { "  " },
+                    Style::default().fg(ACCENT),
+                ),
+                Span::styled(e.name.clone(), name_style),
+            ];
+            // Only real files carry a size; the "select here" row does not.
+            if show_files && !e.is_dir && e.size > 0 {
+                spans.push(Span::styled(
+                    format!(
+                        "  {}",
+                        crate::tui::event::overlay::directory_picker::format_entry_size(e.size)
+                    ),
+                    Style::default().fg(MID_GRAY),
+                ));
+            }
+            vec![Line::from(spans)]
+        })
+        .collect();
+
+    // One line per row; 2 accounts for the help block in the popup chrome.
+    let (fit, offset, _) = picker_block_window(area, &blocks, selected, scroll_offset, 2);
+    let lines: Vec<Line> = blocks
+        .iter()
+        .skip(offset)
+        .take(fit)
+        .flat_map(|b| b.clone())
+        .collect();
+
+    render_picker_popup(
+        f,
+        area,
+        title_span,
+        Some(Line::from(Span::styled(
+            crate::t!("dialog.directory_picker.help"),
+            Style::default().fg(ACCENT),
+        ))),
+        lines,
+        Some(Line::from(Span::styled(
+            current_path.to_string_lossy().to_string(),
+            Style::default().fg(MID_GRAY),
+        ))),
+        Some((blocks.len(), offset, fit)),
     );
 }
 

@@ -2,7 +2,7 @@ pub mod helpers;
 mod key;
 mod list_picker;
 mod mouse;
-mod overlay;
+pub mod overlay;
 mod panel;
 mod readme;
 mod rpc_workers;

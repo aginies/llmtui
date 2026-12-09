@@ -842,6 +842,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
                 .iter()
                 .map(|(filename, size, _url): &(_, _, _)| {
                     let name = filename.rsplit('/').next().unwrap_or(filename);
+                    // Tag multimodal projector files: they are not loadable on
+                    // their own and belong in the model's MMProj setting.
+                    let is_mmproj = crate::models::is_mmproj_filename(name);
                     let is_downloaded = app
                         .search
                         .downloaded_filenames
@@ -851,7 +854,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
                         Span::styled(format!("[{}] ", marker), Style::default().fg(GREEN));
                     let table_width = inner_area.width.saturating_sub(2);
                     let col_width = table_width * 80 / 100;
-                    let available = col_width.saturating_sub(4);
+                    // Reserve the "[x] " marker plus the ◆ projector tag so the
+                    // name never spills into the size column.
+                    let available = col_width.saturating_sub(4 + if is_mmproj { 2 } else { 0 });
                     let key = filename.clone();
                     let max_offset = name.chars().count().saturating_sub(available as usize);
                     let state = app.ui.text_scrolls.entry(key).or_insert_with(|| {
@@ -872,6 +877,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
                     let scrolled_raw = scroll_text(name, available, state);
                     let highlighted = highlight_query(&scrolled_raw, "", None);
                     let mut name_spans: Vec<Span> = vec![marker_span];
+                    if is_mmproj {
+                        name_spans.push(Span::styled(" ◆", Style::default().fg(MAGENTA)));
+                    }
                     name_spans.extend(highlighted.spans.iter().cloned());
                     Row::new(vec![
                         Cell::from(Line::from(name_spans)),

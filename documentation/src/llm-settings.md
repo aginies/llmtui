@@ -444,6 +444,41 @@ Chat template settings are stored per-model in the per-model YAML config or in t
 
 ---
 
+# Multimodal Projector (MMProj)
+
+Vision models such as LLaVA, Qwen-VL or MiniCPM-V need a **second GGUF file** — the multimodal projector, usually named `mmproj-F16.gguf` — that llama-server loads with `--mmproj`. Without it the model loads but cannot process images.
+
+The **MMProj** field lives in the LLM Settings panel and is an *expert* field: press `Ctrl+E` there, or enable expert mode, to reveal it.
+
+## Picking the projector
+
+Press `Enter` on the field to open the picker:
+
+- **None** — no projector (the default).
+- **Discovered files** — every `*mmproj*.gguf` found recursively (up to 4 levels, 200 entries), shown with its size. When a model is selected, the directory holding its GGUF is scanned first, so a projector sitting beside the weights is at the top of the list; the rest of the configured model directories follow.
+
+`Ctrl+E` clears the value back to **None**.
+
+If your projector is not found, put it in one of the directories the picker scans — usually next to the model's GGUF — and reopen the picker.
+
+## What you will see
+
+- The field shows the file *name* (`mmproj-F16.gguf`), not the full path.
+- The **Model Info** panel gains an `MMProj` line. It is highlighted in red when the configured path does not exist yet — useful right after a download that is still in flight.
+- In the **Files** panel, projector files are tagged with a `◆` marker. They stay hidden from the models list, because llama-server cannot load a projector on its own.
+
+A path that does not exist is accepted with a warning rather than rejected: the file may still be downloading. The server likewise ignores a missing `--mmproj` path instead of failing to start.
+
+## Configuration
+
+| Config Key | Type | Description |
+|-----------|------|-------------|
+| `mmproj` | string/null | Path to the multimodal projector GGUF, passed to llama-server as `--mmproj` |
+
+It can be set globally, per profile, or per model — see [Config](config.md).
+
+---
+
 # Max Concurrent Predictions
 
 The **Max Concurrent Predictions** field controls how many inference requests can be processed simultaneously by the llama.cpp server.
