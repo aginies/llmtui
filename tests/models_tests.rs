@@ -2211,3 +2211,31 @@ fn ctx_proposals_respect_vram_safety_margin() {
         );
     }
 }
+
+// ── is_mmproj_filename ──────────────────────────────────────────
+
+#[test]
+fn mmproj_detects_standard_names() {
+    assert!(is_mmproj_filename("mmproj-F16.gguf"));
+    assert!(is_mmproj_filename("mmproj-model-f16.gguf"));
+    assert!(is_mmproj_filename("mmproj-Qwen2.5-VL-7B.gguf"));
+}
+
+#[test]
+fn mmproj_detection_is_case_insensitive() {
+    assert!(is_mmproj_filename("MMPROJ-F16.gguf"));
+    assert!(is_mmproj_filename("Mmproj-F16.gguf"));
+}
+
+#[test]
+fn mmproj_detection_matches_anywhere_in_name() {
+    assert!(is_mmproj_filename("Qwen2.5-VL-7B-mmproj-F16.gguf"));
+    assert!(is_mmproj_filename("mmproj.gguf"));
+}
+
+#[test]
+fn mmproj_rejects_regular_weights() {
+    assert!(!is_mmproj_filename("Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"));
+    assert!(!is_mmproj_filename("model-00001-of-00002.gguf"));
+    assert!(!is_mmproj_filename(""));
+}

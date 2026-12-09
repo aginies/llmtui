@@ -44,6 +44,14 @@ impl App {
                     let name = name.to_string();
                     let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
 
+                    // Multimodal projectors are not standalone models: llama-server
+                    // attaches them to their main model via --mmproj. Keeping them
+                    // out of the list avoids offering a file that cannot be loaded
+                    // on its own.
+                    if crate::models::is_mmproj_filename(&name) {
+                        return;
+                    }
+
                     // Skip files that are currently being downloaded (partial downloads)
                     if let Some(&expected) = expected_sizes.get(name.as_str())
                         && size != expected

@@ -339,6 +339,18 @@ fn build_generation_args(
             format!("{}:{}", lora.display(), scale),
         ));
     }
+    // Multimodal projector (vision models). Materializes as `--mmproj` on the
+    // CLI and as `mmproj = <path>` in the router --models-preset sections.
+    if let Some(ref mmproj) = settings.mmproj {
+        if mmproj.exists() {
+            args.push(arg_kv("mmproj", mmproj.display().to_string()));
+        } else {
+            tracing::warn!(
+                "mmproj path does not exist, skipping --mmproj: {}",
+                mmproj.display()
+            );
+        }
+    }
 
     let mut rpc_list = Vec::new();
     if !settings.rpc.is_empty() {

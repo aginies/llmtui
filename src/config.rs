@@ -257,6 +257,7 @@ pub struct ModelOverride {
     pub fit: Option<bool>,
     pub lora: Option<PathBuf>,
     pub lora_scaled: Option<(PathBuf, f32)>,
+    pub mmproj: Option<PathBuf>,
     pub rpc: Option<String>,
     pub embedding: Option<bool>,
     pub kv_cache_offload: Option<bool>,
@@ -382,6 +383,7 @@ impl ModelOverride {
             fit: Some(s.fit),
             lora: s.lora.clone(),
             lora_scaled: s.lora_scaled.clone(),
+            mmproj: s.mmproj.clone(),
             rpc: Some(s.rpc.clone()),
             embedding: Some(s.embedding),
             kv_cache_offload: Some(s.kv_cache_offload),
@@ -512,6 +514,7 @@ impl ModelOverride {
             base,
             lora,
             lora_scaled,
+            mmproj,
             chat_template,
             chat_template_kwargs,
             llama_cpp_version_cpu,
@@ -776,6 +779,10 @@ pub struct DefaultParams {
     pub lora: Option<PathBuf>,
     #[serde(default)]
     pub lora_scaled: Option<(PathBuf, f32)>,
+    /// Multimodal projector file passed to llama-server as `--mmproj`.
+    /// Required by vision models; None disables the flag.
+    #[serde(default)]
+    pub mmproj: Option<PathBuf>,
     #[serde(default)]
     pub rpc: String,
     #[serde(default)]
@@ -1145,6 +1152,7 @@ impl Default for DefaultParams {
             fit: default_fit(),
             lora: None,
             lora_scaled: None,
+            mmproj: None,
             rpc: String::new(),
             embedding: false,
             flash_attn: default_flash_attn(),
@@ -1309,6 +1317,7 @@ impl Config {
             "fit",
             "lora",
             "lora_scaled",
+            "mmproj",
             "rpc",
             "embedding",
             "flash_attn",
@@ -1409,6 +1418,7 @@ impl Config {
             "fit",
             "lora",
             "lora_scaled",
+            "mmproj",
             "rpc",
             "embedding",
             "kv_cache_offload",
@@ -1771,6 +1781,15 @@ impl Config {
                 severity: ValidationSeverity::Warning,
             });
         }
+        if let Some(mmproj) = &default.mmproj
+            && !mmproj.exists()
+        {
+            warnings.push(ValidationWarning {
+                field: "default.mmproj".to_string(),
+                message: format!("mmproj path does not exist: {}", mmproj.display()),
+                severity: ValidationSeverity::Warning,
+            });
+        }
         if self.llama_server.is_absolute() && !self.llama_server.exists() {
             warnings.push(ValidationWarning {
                 field: "llama_server".to_string(),
@@ -1800,6 +1819,15 @@ impl Config {
                     warnings.push(ValidationWarning {
                         field: format!("model_overrides.{}.lora_scaled", model_name),
                         message: format!("lora path does not exist: {}", lora.display()),
+                        severity: ValidationSeverity::Warning,
+                    });
+                }
+                if let Some(mmproj) = &override_settings.mmproj
+                    && !mmproj.exists()
+                {
+                    warnings.push(ValidationWarning {
+                        field: format!("model_overrides.{}.mmproj", model_name),
+                        message: format!("mmproj path does not exist: {}", mmproj.display()),
                         severity: ValidationSeverity::Warning,
                     });
                 }

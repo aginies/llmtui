@@ -67,6 +67,8 @@ pub struct ServeOptions {
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
     pub log_file: Option<String>,
+    /// Explicit `--mmproj` path; overrides whatever the config resolves to.
+    pub mmproj: Option<String>,
 }
 
 async fn start_metrics_polling_task(
@@ -245,6 +247,18 @@ pub async fn serve_model(opts: ServeOptions) -> Result<()> {
         return Err(anyhow::Error::msg(msg));
     }
 
+    // A projector file is an attachment, not a model: it has no standalone
+    // weights and llama-server refuses to load it as the main model.
+    if let Some(name) = model_path.file_name().and_then(|n| n.to_str())
+        && crate::models::is_mmproj_filename(name)
+    {
+        let msg = format!(
+            "{} is a multimodal projector, not a model.\n  Pass it with --mmproj instead of --model, or serve the main model GGUF it belongs to.",
+            model_path.display()
+        );
+        return Err(anyhow::Error::msg(msg));
+    }
+
     let name = model_path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -299,6 +313,19 @@ pub async fn serve_model(opts: ServeOptions) -> Result<()> {
                 model_config_path.display()
             );
         }
+    }
+
+    // Multimodal projector: CLI flag wins over config/model-override values.
+    if let Some(ref mmproj) = opts.mmproj {
+        let path = PathBuf::from(mmproj);
+        if !path.exists() {
+            anyhow::bail!("mmproj file not found: {}", path.display());
+        }
+        if !path.extension().map(|e| e == "gguf").unwrap_or(false) {
+            anyhow::bail!("mmproj file must be a .gguf file: {}", path.display());
+        }
+        tracing::info!("Using mmproj: {}", path.display());
+        settings.mmproj = Some(path);
     }
 
     // Auto-enable MTP if supported by model and not explicitly enabled in config

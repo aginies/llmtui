@@ -108,6 +108,11 @@ enum Cli {
         /// Path to TLS private key PEM file
         #[arg(long)]
         tls_key: Option<String>,
+
+        /// Path to a multimodal projector GGUF (passed to llama-server as --mmproj).
+        /// Required by vision models; overrides the value from the config file.
+        #[arg(long)]
+        mmproj: Option<String>,
     },
 }
 
@@ -132,6 +137,7 @@ async fn main() -> Result<()> {
             tls_enable,
             tls_cert,
             tls_key,
+            mmproj,
         } => {
             // For serve mode, log to stdout or file
             if let Some(path) = &log_file {
@@ -175,6 +181,7 @@ async fn main() -> Result<()> {
                 tls_enable,
                 tls_cert,
                 tls_key,
+                mmproj,
                 log_file: log_file.clone(),
             })
             .await?;

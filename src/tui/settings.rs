@@ -1318,6 +1318,13 @@ pub fn profile_settings_parts(profile: &Profile, current: &ModelSettings) -> Vec
         };
         parts.push(format!("gpu_layers={}", display));
     }
+    if s.mmproj != current.mmproj
+        && let Some(ref v) = s.mmproj
+    {
+        let fallback = v.to_string_lossy().to_string();
+        let filename = v.file_name().and_then(|n| n.to_str()).unwrap_or(&fallback);
+        parts.push(format!("mmproj={}", filename));
+    }
 
     parts
 }
@@ -1442,6 +1449,13 @@ pub fn model_settings_diff_parts(current: &ModelSettings, profile: &ModelSetting
         let fallback = v.to_string_lossy().to_string();
         let filename = v.file_name().and_then(|n| n.to_str()).unwrap_or(&fallback);
         parts.push(format!("lora={}@{:.2}", filename, scale));
+    }
+    if s.mmproj != current.mmproj
+        && let Some(ref v) = s.mmproj
+    {
+        let fallback = v.to_string_lossy().to_string();
+        let filename = v.file_name().and_then(|n| n.to_str()).unwrap_or(&fallback);
+        parts.push(format!("mmproj={}", filename));
     }
     ms_diff_option!(parts, s, current, llama_cpp_version_cpu, "llama_cpp_cpu");
     ms_diff_option!(

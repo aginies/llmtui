@@ -90,6 +90,7 @@ cargo run -- --config /path/to/config.yaml
 | `tensor_split` | (empty) | Tensor split across GPUs |
 | `main_gpu` | 0 | Main GPU ID |
 | `fit` | true | Fit GPU layers automatically |
+| `mmproj` | null | Path to a multimodal projector GGUF (`--mmproj`), required by vision models |
 | `embedding` | false | Enable embedding mode |
 | `jinja` | true | Use Jinja chat template |
 | `chat_template` | null | Custom chat template string |
@@ -139,6 +140,21 @@ cargo run -- --config /path/to/config.yaml
 | `tags` | (empty) | Model tags for filtering |
 
 These can be configured via the LLM Settings panel, per-model config files, or directly in `config.yaml`.
+
+### Multimodal (Vision) Models
+
+Vision models need a second GGUF file — the multimodal projector, usually named `mmproj-F16.gguf` — that llama-server loads with `--mmproj`. Download it next to the main weights and point `mmproj` at it, either globally or per-model:
+
+```yaml
+default:
+  mmproj: /home/user/models/mmproj-F16.gguf
+
+model_overrides:
+  "mswebdocs/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf":
+    mmproj: /home/user/models/mmproj-F16.gguf
+```
+
+Projector files are not listed as models: any GGUF whose filename contains `mmproj` is hidden from the models list, because llama-server cannot load it standalone. A path that does not exist is ignored with a warning rather than failing the server start.
 
 ## Profiles
 
@@ -244,6 +260,7 @@ You can start a model directly from the command line without the TUI:
 | `--tls-enable` | Enable TLS for WebSocket dashboard |
 | `--tls-cert` | Path to TLS certificate file |
 | `--tls-key` | Path to TLS private key file |
+| `--mmproj` | Path to a multimodal projector GGUF (vision models); overrides the config value |
 
 Note: `--threads`, `--context`, and `--gpu-layers` are not CLI flags. They are configured via `config.yaml` (`default` section) or per-model override files.
 

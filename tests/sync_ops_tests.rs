@@ -229,3 +229,21 @@ fn pinning_updates_when_model_load_state_changes() {
     let sorted = app.get_sorted_model_indices().to_vec();
     assert_eq!(app.models[sorted[0]].display_name, "a.gguf");
 }
+
+// ── discover_models skips multimodal projectors ─────────────────
+
+#[test]
+fn discover_models_skips_mmproj_files() {
+    let dir = std::env::temp_dir().join("llm-manager-discover-mmproj-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vision-model-Q4_K_M.gguf"), b"weights").unwrap();
+    std::fs::write(dir.join("mmproj-F16.gguf"), b"projector").unwrap();
+    std::fs::write(dir.join("mmproj-model-f16.gguf"), b"projector2").unwrap();
+
+    let models = llm_manager::tui::app::App::discover_models(&[dir.clone()], &[], &[]);
+    let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
+
+    assert_eq!(names, vec!["vision-model-Q4_K_M.gguf"]);
+
+    std::fs::remove_dir_all(&dir).ok();
+}

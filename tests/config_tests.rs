@@ -879,3 +879,94 @@ llama_server: llama-server
     assert_eq!(config.default.host, "127.0.0.1");
     assert_eq!(config.default.port, 8080);
 }
+
+// ── mmproj (multimodal projector) ───────────────────────────────
+
+#[test]
+fn mmproj_defaults_to_none() {
+    assert!(DefaultParams::default().mmproj.is_none());
+    assert!(ModelSettings::default().mmproj.is_none());
+}
+
+#[test]
+fn mmproj_parses_from_default_section() {
+    let yaml = r#"
+models_dirs:
+  - /tmp/models
+llama_server: llama-server
+default:
+  mmproj: /tmp/models/mmproj-F16.gguf
+"#;
+    let config: Config = serde_yml::from_str(yaml).expect("mmproj: should deserialize");
+    assert_eq!(
+        config.default.mmproj,
+        Some(PathBuf::from("/tmp/models/mmproj-F16.gguf"))
+    );
+}
+
+#[test]
+fn mmproj_missing_key_is_none_not_error() {
+    // Old config files have no mmproj key; they must still load.
+    let yaml = r#"
+models_dirs:
+  - /tmp/models
+llama_server: llama-server
+"#;
+    let config: Config = serde_yml::from_str(yaml).expect("no mmproj: should deserialize");
+    assert!(config.default.mmproj.is_none());
+}
+
+#[test]
+fn mmproj_model_override_is_applied() {
+    let mut override_settings = ModelOverride::default();
+    assert!(override_settings.mmproj.is_none());
+    override_settings.mmproj = Some(PathBuf::from("/tmp/mmproj-F16.gguf"));
+
+    let mut settings = ModelSettings::default();
+    settings.mmproj = Some(PathBuf::from("/tmp/other.gguf"));
+    override_settings.apply(&mut settings);
+    assert_eq!(settings.mmproj, Some(PathBuf::from("/tmp/mmproj-F16.gguf")));
+}
+
+#[test]
+fn mmproj_override_absent_keeps_inherited_value() {
+    // An override that does not mention mmproj must not clear an inherited one.
+    let override_settings = ModelOverride::default();
+    let mut settings = ModelSettings::default();
+    settings.mmproj = Some(PathBuf::from("/tmp/inherited.gguf"));
+    override_settings.apply(&mut settings);
+    assert_eq!(settings.mmproj, Some(PathBuf::from("/tmp/inherited.gguf")));
+}
+
+#[test]
+fn mmproj_from_settings_roundtrip() {
+    let mut settings = ModelSettings::default();
+    settings.mmproj = Some(PathBuf::from("/tmp/mmproj-F16.gguf"));
+    let override_settings = ModelOverride::from_settings(&settings);
+    assert_eq!(override_settings.mmproj, settings.mmproj);
+}
+
+#[test]
+fn mmproj_missing_path_warns() {
+    let mut config = Config::default();
+    config.default.mmproj = Some(PathBuf::from("/nonexistent/mmproj-F16.gguf"));
+    let warnings = config.validate();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.field == "default.mmproj" && w.message.contains("does not exist")),
+        "expected a warning for a missing mmproj path, got {:?}",
+        warnings.iter().map(|w| &w.field).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn mmproj_existing_path_does_not_warn() {
+    let mut config = Config::default();
+    let path = std::env::temp_dir().join("llm-manager-mmproj-validate-test.gguf");
+    std::fs::write(&path, b"x").unwrap();
+    config.default.mmproj = Some(path.clone());
+    let warnings = config.validate();
+    assert!(!warnings.iter().any(|w| w.field == "default.mmproj"));
+    std::fs::remove_file(&path).ok();
+}

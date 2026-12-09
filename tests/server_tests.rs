@@ -835,3 +835,76 @@ fn parse_slots_edge_cases() {
     assert!(parse_slots_json(&serde_json::json!([])).is_none());
     assert!(parse_slots_json(&serde_json::json!({"error": "slots disabled"})).is_none());
 }
+
+// ── mmproj (--mmproj / router preset) ───────────────────────────
+
+#[test]
+fn test_mmproj_absent_by_default() {
+    let binary = PathBuf::from("/usr/bin/llama-server");
+    let model = make_model("/models/test.gguf", "test", "Test");
+    let settings = make_settings();
+    let config = make_config();
+
+    let (_cmd, display) = build_server_cmd(
+        &binary,
+        Some(&model),
+        &settings,
+        &config,
+        ServerMode::Normal,
+        0,
+        false,
+    );
+
+    assert!(!display.contains("--mmproj"));
+}
+
+#[test]
+fn test_mmproj_flag_when_set_and_file_exists() {
+    // A real file is required: a stale path must not be passed to llama-server.
+    let dir = std::env::temp_dir().join("llm-manager-mmproj-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mmproj = dir.join("mmproj-F16.gguf");
+    std::fs::write(&mmproj, b"not really a gguf").unwrap();
+
+    let binary = PathBuf::from("/usr/bin/llama-server");
+    let model = make_model("/models/test.gguf", "test", "Test");
+    let mut settings = make_settings();
+    settings.mmproj = Some(mmproj.clone());
+    let config = make_config();
+
+    let (_cmd, display) = build_server_cmd(
+        &binary,
+        Some(&model),
+        &settings,
+        &config,
+        ServerMode::Normal,
+        0,
+        false,
+    );
+
+    assert!(display.contains("--mmproj"));
+    assert!(display.contains(mmproj.to_string_lossy().as_ref()));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn test_mmproj_skipped_when_path_missing() {
+    let binary = PathBuf::from("/usr/bin/llama-server");
+    let model = make_model("/models/test.gguf", "test", "Test");
+    let mut settings = make_settings();
+    settings.mmproj = Some(PathBuf::from("/nonexistent/mmproj-F16.gguf"));
+    let config = make_config();
+
+    let (_cmd, display) = build_server_cmd(
+        &binary,
+        Some(&model),
+        &settings,
+        &config,
+        ServerMode::Normal,
+        0,
+        false,
+    );
+
+    assert!(!display.contains("--mmproj"));
+}

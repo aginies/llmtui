@@ -177,6 +177,7 @@ impl std::hash::Hash for ModelSettings {
             path.hash(state);
             scale.to_bits().hash(state);
         }
+        self.mmproj.hash(state);
         self.rpc.hash(state);
         self.embedding.hash(state);
         self.flash_attn.hash(state);
@@ -366,6 +367,7 @@ impl From<crate::config::DefaultParams> for ModelSettings {
             fit: dp.fit,
             lora: dp.lora,
             lora_scaled: dp.lora_scaled,
+            mmproj: dp.mmproj,
             rpc: dp.rpc,
             embedding: dp.embedding,
             flash_attn: dp.flash_attn,
@@ -1039,6 +1041,9 @@ pub struct ModelSettings {
     pub lora: Option<PathBuf>,
     /// Path to LoRA adapter with scale.
     pub lora_scaled: Option<(PathBuf, f32)>,
+    /// Path to a multimodal projector (`--mmproj`). Required by vision models
+    /// (qwen2-vl, gemma-3, llama-4, ...). None = not passed to llama-server.
+    pub mmproj: Option<PathBuf>,
     /// RPC servers.
     pub rpc: String,
     /// Restrict to embedding use case.
@@ -1215,6 +1220,17 @@ pub const BENCHMARK_PROMPT: &str = "Create Mona Lisa image in ascii art using te
 /// dir): strip the trailing `.gguf`, then map every character outside
 /// `[A-Za-z0-9._-]` to `_`. The full relative path is preserved, so two models
 /// in different repositories never collide.
+/// Whether a GGUF filename designates a multimodal projector (`mmproj`) file.
+///
+/// Vision models on HuggingFace ship a second GGUF next to the main weights
+/// (`mmproj-F16.gguf`, `mmproj-model-f16.gguf`, ...). It is not a standalone
+/// model: llama-server loads it through `--mmproj` and attaches it to the main
+/// model. Detection is filename-based only — that is the HF convention and it
+/// keeps the check cheap enough to run while walking the models directories.
+pub fn is_mmproj_filename(name: &str) -> bool {
+    name.to_lowercase().contains("mmproj")
+}
+
 pub fn router_model_id(display_name: &str) -> String {
     let stem = display_name.strip_suffix(".gguf").unwrap_or(display_name);
     let mut out = String::with_capacity(stem.len());
@@ -3226,8 +3242,8 @@ mod field_count_tests {
         let s = ModelSettings::default();
         let field_count = count_model_settings_fields(&s);
         assert_eq!(
-            field_count, 77,
-            "ModelSettings has {} fields (expected 77). \
+            field_count, 78,
+            "ModelSettings has {} fields (expected 78). \
         Update the checklist at src/models.rs:665 and all locations listed there.",
             field_count
         );
@@ -3264,6 +3280,7 @@ mod field_count_tests {
             &s.fit,
             &s.lora,
             &s.lora_scaled,
+            &s.mmproj,
             &s.rpc,
             &s.embedding,
             &s.flash_attn,
@@ -3319,7 +3336,7 @@ mod field_count_tests {
             &s.draft_tokens,
             &s.tags,
         );
-        77
+        78
     }
 
     /// Verify that is_dirty() uses derived PartialEq (compiler-enforced).
