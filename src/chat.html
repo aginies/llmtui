@@ -260,10 +260,10 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 #input-area.dragover #input-row { border-color: var(--accent); background: var(--hover); }
 #attach-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.1rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s; }
 #attach-btn:hover { color: var(--accent); background: var(--hover); }
-#web-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.05rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s; }
+#web-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.05rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s, filter 0.12s, opacity 0.12s; filter: grayscale(1); }
 #web-btn:hover { color: var(--accent); background: var(--hover); }
-#web-btn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
-#web-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+#web-btn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); filter: none; }
+#web-btn:disabled { opacity: 0.35; filter: grayscale(1); cursor: not-allowed; }
 #web-btn:disabled:hover { color: var(--muted); background: none; }
 #input { flex: 1; padding: 10px 12px; background: none; border: none; color: var(--fg); font-family: inherit; font-size: 1.0rem; line-height: 1.45; outline: none; resize: none; overflow-y: hidden; min-height: 24px; max-height: 40vh; }
 #input::placeholder { color: var(--muted); }
