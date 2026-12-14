@@ -112,6 +112,12 @@
   .items { list-style: none; padding: 0; margin: 0; }
   .items li { display: flex; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--border); margin: 0; }
   .items li:first-child { border-top: none; }
+  /* Connector row: transport + duration from the previous stop, aligned
+     under the content column (56px time + 12px gap). */
+  .items .travel-conn {
+    display: block; border-top: none; padding: 0 0 4px 68px;
+    color: var(--muted); font-size: .85em; font-style: italic;
+  }
   .time {
     flex: 0 0 56px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: .84rem; color: var(--muted); padding-top: 2px;

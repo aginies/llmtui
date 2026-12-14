@@ -729,12 +729,14 @@ const TRIP_GEN_INSTRUCTION = [
   '  "hotel": {"name": string, "note": string, "lat": number, "lon": number},',
   '  "reservations": [{"what": string, "when": string, "code": string, "note": string}],',
   '  "days": [{"date": string, "title": string, "color": "#rrggbb",',
-  '            "items": [{"time": string, "what": string, "lat": number, "lon": number, "note": string, "paid": boolean}],',
+  '            "items": [{"time": string, "what": string, "lat": number, "lon": number, "note": string, "paid": boolean, "travel": string}],',
   '            "notes": string}],',
   '  "gems": [{"what": string, "why": string, "price": string}],',
   '  "planB": [string], "offbeat": [string],',
   '  "practical": [{"topic": string, "text": string}] }',
   'Rules: days in chronological order; write every text field in the conversation language;',
+  'title is the destination only (e.g. "Rome") — neutral: no mood, relationship or marketing words;',
+  'travel (on each item): transport + rough duration from the previous stop — first item of a day: from the hotel when known; e.g. "walk 10 min", "metro line B, 12 min", "bus 64, 15 min"; omit when same place or unknown;',
   'approximate coordinates are fine for well-known places; never invent bookings, prices or schedules — only include what the conversation established or what is reliably known.'
 ].join('\n');
 

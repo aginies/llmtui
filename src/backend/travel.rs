@@ -106,6 +106,9 @@ pub struct DayItem {
     pub note: Option<String>,
     /// True for paid activities ("pépites payantes" style flag).
     pub paid: bool,
+    /// Transport + rough duration from the previous stop (first item of a
+    /// day: from the hotel). Rendered as a connector row in the timeline.
+    pub travel: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -139,6 +142,10 @@ impl TripData {
         for d in &mut self.days {
             for it in &mut d.items {
                 fix_coords(&mut it.lat, &mut it.lon);
+                if let Some(t) = &it.travel {
+                    let t = t.trim();
+                    it.travel = if t.is_empty() { None } else { Some(t.to_string()) };
+                }
             }
             // Only accept #rgb/#rrggbb colors to keep the map script safe.
             if let Some(c) = &d.color {
@@ -392,6 +399,10 @@ fn render_days(trip: &TripData) -> String {
             for it in &d.items {
                 if it.what.is_empty() {
                     continue;
+                }
+                // Connector row: how to get here from the previous stop.
+                if let Some(tr) = &it.travel {
+                    out.push_str(&format!("<li class=\"travel-conn\">{}</li>", esc(tr)));
                 }
                 out.push_str("<li>");
                 // Time column always rendered (empty when absent) to keep
@@ -753,6 +764,29 @@ mod tests {
         trip.days[0].color = Some("#abc".into());
         trip.validate().unwrap();
         assert_eq!(trip.days[0].color.as_deref(), Some("#abc"));
+    }
+
+    #[test]
+    fn travel_connectors_rendered_and_escaped() {
+        let mut trip = sample();
+        trip.days[0].items[0].travel = Some("depuis l'hôtel, métro B 15 min".into());
+        trip.days[0].items[1].travel = Some("à pied 10 min".into());
+        trip.validate().unwrap();
+        let html = render_trip_html(&trip).unwrap();
+        // One connector per item that has a travel note.
+        assert_eq!(html.matches("class=\"travel-conn\"").count(), 2);
+        assert!(html.contains("métro B 15 min"));
+        assert!(html.contains("à pied 10 min"));
+        // Whitespace-only travel is dropped; HTML in travel is escaped.
+        let mut trip2 = sample();
+        trip2.days[0].items[0].travel = Some("   ".into());
+        trip2.days[0].items[1].travel = Some("<b>x</b> <script>y</script>".into());
+        trip2.validate().unwrap();
+        assert!(trip2.days[0].items[0].travel.is_none());
+        let html2 = render_trip_html(&trip2).unwrap();
+        assert_eq!(html2.matches("class=\"travel-conn\"").count(), 1);
+        assert!(html2.contains("&lt;b&gt;x&lt;/b&gt;"));
+        assert!(!html2.contains("<script>y</script>"));
     }
 
     #[test]
