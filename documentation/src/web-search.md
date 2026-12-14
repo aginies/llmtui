@@ -99,7 +99,7 @@ When a message matches a trigger keyword:
 3. **URL extraction** — URLs explicitly marked as `$furl <url>` (one per line, case-insensitive) are collected for page fetching — up to 5, deduplicated. Bare URLs elsewhere in the message are ignored on purpose, so incidental links never trigger web-context injection
 4. **Concurrent gathering** — the engine search and the URL page-fetching run as separate tasks in parallel, both bounded by the 15-second timeout
 5. **Result parsing** — SearXNG: JSON with a `results` array; each result needs `title`, `url`, and `content`/`snippet`. Searlo: JSON with an `organic` array; each result needs `title`, `link`, and `snippet`/`description`/`content`. Searlo may also return a compact `toon` rendering (see [TOON](#toon-token-optimized-object-notation))
-6. **Page fetching** — Wikipedia results and up to 5 other URLs have their page content fetched in parallel
+6. **Page fetching** — Wikipedia results and up to 5 other URLs have their page content fetched in parallel. Search results whose URL matches an explicitly requested `$furl` URL are skipped, so each page is fetched at most once per request
 7. **Context injection** — results are prepended to the message as a `[WEB CONTEXT]...[END WEB CONTEXT]` block
 
 ## Concurrent Fetching & SSRF Protection
@@ -115,6 +115,26 @@ Fetching page content from arbitrary URLs in a message is powerful but risky: a 
   - IPv4-mapped addresses are decoded and checked as v4
 
 If any resolved IP is blocked, the URL is skipped with a logged warning rather than fetched. Pages that come back too short (likely blocked or empty) or are blocked by Cloudflare / a security filter are also skipped and counted. The engine search and the URL fetch run concurrently, so adding URLs does not wait for (or block) a `$web` search and vice versa.
+
+### Redirect Handling & DNS Pinning
+
+Page fetches use a dedicated client that does **not** follow redirects automatically. Instead, each redirect is handled manually:
+
+- **Per-hop re-validation** — every `3xx` `Location` target is resolved against the current URL and put through the full SSRF check again (scheme + DNS + IP block list) before the next request. A public URL cannot redirect the fetcher to `169.254.169.254` or an intranet host.
+- **Hop limit** — at most 5 redirects are followed per URL; redirect loops are rejected with an error.
+- **DNS pinning** — the IPs that passed validation are pinned for the subsequent connection (via a custom DNS resolver), so the fetcher connects to exactly the addresses that were checked. This closes the DNS-rebinding window between validation and connect. TLS is unaffected: certificate validation and SNI still use the hostname.
+
+All page fetches (search results, `$furl` URLs, and Wikipedia) go through this safe path.
+
+### Caching
+
+To avoid redundant network traffic and token spend, results are cached in memory for the lifetime of the process:
+
+- **Search results** — keyed by engine + engine URL + result count + query, TTL **5 minutes**
+- **Fetched pages** — keyed by normalized URL (scheme/host lowercased, fragment dropped), TTL **10 minutes**
+- Both caches are capped at 256 entries (earliest-expiring evicted first) and store successes only.
+
+A cache hit skips the network entirely, so repeated `$web` queries or re-fetches of the same page within the TTL window are served instantly.
 
 ### Request Details
 

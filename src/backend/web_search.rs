@@ -1,6 +1,12 @@
 use anyhow::{Context, Result};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tracing::info;
 
+#[derive(Clone)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,
@@ -10,22 +16,99 @@ pub struct SearchResult {
 /// Default base URL for the Searlo hosted search API.
 pub const SEARLO_DEFAULT_BASE_URL: &str = "https://api.searlo.tech/api/v1";
 
+// ---------------------------------------------------------------------------
+// In-memory caching (process-lifetime, no external dependencies)
+// ---------------------------------------------------------------------------
+
+/// TTL for search results: a repeated identical query within 5 minutes skips
+/// the network entirely.
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+/// TTL for fetched pages: a page fetched within 10 minutes is served from cache.
+const PAGE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Maximum entries per cache; the earliest-expiring entry is evicted beyond this.
+const CACHE_MAX_ENTRIES: usize = 256;
+
+/// Simple in-memory cache with per-entry TTL. Lazy expiry sweep on insert;
+/// successes only (no negative caching).
+struct TtlCache<T> {
+    entries: Mutex<HashMap<String, (Instant, T)>>,
+    ttl: Duration,
+}
+
+impl<T: Clone> TtlCache<T> {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            ttl,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<T> {
+        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(key) {
+            Some((expires_at, value)) if *expires_at > Instant::now() => Some(value.clone()),
+            Some(_) => {
+                map.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn insert(&self, key: String, value: T) {
+        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        // Lazy expiry sweep.
+        map.retain(|_, (expires_at, _)| *expires_at > now);
+        if map.len() >= CACHE_MAX_ENTRIES
+            && let Some(victim) = map
+                .iter()
+                .min_by_key(|(_, (expires_at, _))| *expires_at)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&victim);
+        }
+        map.insert(key, (now + self.ttl, value));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+/// Search results cache, keyed by engine + engine URL + max results + query.
+static SEARCH_CACHE: LazyLock<TtlCache<(Vec<SearchResult>, Option<String>)>> =
+    LazyLock::new(|| TtlCache::new(SEARCH_CACHE_TTL));
+
+/// Fetched page cache, keyed by normalized URL (prefixed with the fetch kind).
+static PAGE_CACHE: LazyLock<TtlCache<String>> = LazyLock::new(|| TtlCache::new(PAGE_CACHE_TTL));
+
+/// Returns true if the message contains a standalone `$web` trigger.
+///
+/// Scans *all* occurrences, not just the last one: a message like
+/// "search $web for X, but the $webui option is off" contains a valid
+/// trigger even though the final `$web` match is inside `$webui`.
+/// An occurrence counts as standalone when neither neighbouring character
+/// is alphanumeric, so `$webui` or `check$thisweb` do not trigger.
 pub fn needs_search(message: &str) -> bool {
-    message
-        .rfind("$web")
-        .map(|i| {
-            let before_ok = message[..i]
-                .chars()
-                .last()
-                .is_none_or(|c| !c.is_alphanumeric());
-            let after_pos = i + "$web".len();
-            let after_ok = message[after_pos..]
-                .chars()
-                .next()
-                .is_none_or(|c| !c.is_alphanumeric());
-            before_ok && after_ok
-        })
-        .unwrap_or(false)
+    let mut start = 0;
+    while let Some(rel) = message[start..].find("$web") {
+        let i = start + rel;
+        let before_ok = message[..i].chars().last().is_none_or(|c| !c.is_alphanumeric());
+        let after_pos = i + "$web".len();
+        let after_ok = message[after_pos..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        // `$web` cannot overlap itself (no `$` inside the pattern), so
+        // advancing past the first char of a failed match is safe.
+        start = i + 1;
+    }
+    false
 }
 
 const MAX_FETCH_URLS: usize = 5;
@@ -72,14 +155,23 @@ pub async fn search_web(
     engine_url: &str,
     api_key: &str,
 ) -> Result<(Vec<SearchResult>, Option<String>)> {
-    if engine == "searxng" && !engine_url.is_empty() {
-        let results = search_searxng(engine_url, query, max_results, api_key).await?;
-        Ok((results, None))
-    } else if engine == "searlo" && !api_key.is_empty() {
-        search_searlo(engine_url, query, max_results, api_key).await
-    } else {
-        Ok((Vec::new(), None))
+    let cache_key = format!("{}|{}|{}|{}", engine, engine_url, max_results, query);
+    if let Some(hit) = SEARCH_CACHE.get(&cache_key) {
+        info!("Web search: cache hit for query '{}'", query);
+        return Ok(hit);
     }
+
+    let result = if engine == "searxng" && !engine_url.is_empty() {
+        let results = search_searxng(engine_url, query, max_results, api_key).await?;
+        (results, None)
+    } else if engine == "searlo" && !api_key.is_empty() {
+        search_searlo(engine_url, query, max_results, api_key).await?
+    } else {
+        (Vec::new(), None)
+    };
+
+    SEARCH_CACHE.insert(cache_key, result.clone());
+    Ok(result)
 }
 
 async fn search_searxng(
@@ -372,6 +464,26 @@ pub fn is_wikipedia(url: &str) -> bool {
     url.contains("wikipedia.org")
 }
 
+/// Normalize a URL for cache keys and dedup comparison: the `url` crate
+/// lowercases scheme and host and strips default ports; the fragment is
+/// dropped explicitly. Path and query stay as-is (case-sensitive). Falls back
+/// to the trimmed input when the URL does not parse.
+pub fn normalize_url(url: &str) -> String {
+    let trimmed = url.trim();
+    match reqwest::Url::parse(trimmed) {
+        Ok(mut parsed) => {
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => trimmed.to_string(),
+    }
+}
+
+/// True if `url` (after normalization) matches any already-normalized excluded URL.
+fn is_excluded_url(url: &str, excluded: &HashSet<String>) -> bool {
+    !excluded.is_empty() && excluded.contains(&normalize_url(url))
+}
+
 fn extract_source_url(content: &str) -> Option<String> {
     content.split('\n').next().and_then(|line| {
         let line = line.trim_start_matches('#').trim();
@@ -422,6 +534,7 @@ pub async fn gather_search_context(
     engine: &str,
     engine_url: &str,
     api_key: &str,
+    exclude: &[String],
 ) -> Result<(String, Vec<String>)> {
     info!("Web search: gathering context for '{}'", query);
 
@@ -429,6 +542,10 @@ pub async fn gather_search_context(
     if search_results.is_empty() {
         return Ok((String::new(), Vec::new()));
     }
+
+    // Skip search results whose URL is already fetched explicitly (`$furl`),
+    // so each page is fetched at most once per request.
+    let excluded: HashSet<String> = exclude.iter().map(|u| normalize_url(u)).collect();
 
     // Prefer the engine's compact TOON rendering; fall back to a markdown list.
     let results_summary: String = toon.unwrap_or_else(|| {
@@ -442,12 +559,12 @@ pub async fn gather_search_context(
 
     let wikipedia_url: Option<String> = search_results
         .iter()
-        .find(|r| is_wikipedia(&r.url))
+        .find(|r| is_wikipedia(&r.url) && !is_excluded_url(&r.url, &excluded))
         .map(|r| r.url.clone());
 
     let other_urls: Vec<String> = search_results
         .iter()
-        .filter(|r| !is_wikipedia(&r.url))
+        .filter(|r| !is_wikipedia(&r.url) && !is_excluded_url(&r.url, &excluded))
         .take(5)
         .map(|r| r.url.clone())
         .collect();
@@ -510,6 +627,178 @@ pub async fn gather_search_context(
     Ok((context, sources))
 }
 
+// ---------------------------------------------------------------------------
+// SSRF-safe fetching
+// ---------------------------------------------------------------------------
+
+/// Maximum number of redirects [`safe_get`] follows per URL.
+const MAX_REDIRECT_HOPS: usize = 5;
+
+/// Browser-like User-Agent for arbitrary page fetches (many sites reject
+/// generic/non-browser clients).
+const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+/// Cache of validated DNS answers: host -> (pinned_at, IPs).
+/// Populated by [`validate_url_ssrf_with_policy`] right before a fetch, so the
+/// connection targets exactly the IPs that passed the blocklist check —
+/// closing the DNS-rebinding (TOCTOU) window between validation and connect.
+/// Bounded; oldest entries are evicted.
+type PinnedDnsStore = HashMap<String, (Instant, Vec<IpAddr>)>;
+static PINNED_DNS: LazyLock<Mutex<PinnedDnsStore>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+const PINNED_DNS_MAX: usize = 256;
+
+fn pin_host(host: &str, ips: Vec<IpAddr>) {
+    let mut map = PINNED_DNS.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= PINNED_DNS_MAX
+        && !map.contains_key(host)
+        && let Some(victim) = map
+            .iter()
+            .min_by_key(|(_, (pinned_at, _))| *pinned_at)
+            .map(|(k, _)| k.clone())
+    {
+        map.remove(&victim);
+    }
+    map.insert(host.to_string(), (Instant::now(), ips));
+}
+
+/// Returns the pinned addresses for `host` with port 0. hyper-util replaces
+/// port 0 with the URL's port (or the scheme default), so the resolver does
+/// not need to know the port.
+fn pinned_addrs(host: &str) -> Option<Vec<SocketAddr>> {
+    let map = PINNED_DNS.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(host).map(|(_, ips)| {
+        ips.iter()
+            .map(|ip| SocketAddr::new(*ip, 0))
+            .collect()
+    })
+}
+
+/// DNS resolver that returns pre-validated IPs for hosts that passed
+/// [`validate_url_ssrf_with_policy`], falling back to system resolution for
+/// everything else. TLS is unaffected: SNI and certificate validation still
+/// use the hostname — only the connect-to IP is pinned.
+#[derive(Debug)]
+struct PinningResolver;
+
+impl Resolve for PinningResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        let pinned = pinned_addrs(&host);
+        Box::pin(async move {
+            if let Some(ips) = pinned {
+                let addrs: Addrs = Box::new(ips.into_iter());
+                return Ok(addrs);
+            }
+            // Fallback: system resolution (port 0 — hyper-util fills in the
+            // real port).
+            let looked_up = tokio::net::lookup_host((host.as_str(), 0u16))
+                .await
+                .map_err(|e| anyhow::anyhow!("DNS resolution failed for '{}': {}", host, e))?;
+            let addrs: Addrs = Box::new(looked_up.collect::<Vec<_>>().into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+/// Client for fetching arbitrary (search-engine- or user-supplied) URLs.
+/// Redirects are NOT followed automatically — [`safe_get`] re-validates each
+/// hop — and DNS answers are pinned via [`PinningResolver`].
+static SAFE_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .user_agent(super::USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(PinningResolver))
+        .build()
+        .expect("failed to build safe HTTP client")
+});
+
+/// SSRF policy for a single safe fetch. Production code uses
+/// [`FetchPolicy::default`] (no exemptions). Tests may exempt specific hosts
+/// (e.g. the loopback test server) via [`FetchPolicy::with_allowed_host`].
+#[derive(Debug, Default)]
+struct FetchPolicy {
+    /// Hosts exempt from the IP blocklist check (matched case-insensitively
+    /// against the URL host).
+    allowed_hosts: HashSet<String>,
+}
+
+impl FetchPolicy {
+    #[cfg(test)]
+    fn with_allowed_host(mut self, host: &str) -> Self {
+        self.allowed_hosts.insert(host.to_lowercase());
+        self
+    }
+
+    fn is_exempt(&self, host: &str) -> bool {
+        self.allowed_hosts.iter().any(|h| h == host)
+    }
+}
+
+/// Fetch a URL with per-hop SSRF validation. The client uses
+/// `redirect(Policy::none())`; each 3xx `Location` is resolved against the
+/// current URL, re-validated (scheme + DNS + IP blocklist + pinning) and
+/// fetched again — up to [`MAX_REDIRECT_HOPS`] times. This closes both the
+/// redirect-based SSRF bypass (public URL redirecting to a private host) and
+/// the DNS-rebinding window (the connect target is pinned to the validated IP).
+async fn safe_get(
+    url: &str,
+    policy: &FetchPolicy,
+    timeout: Duration,
+) -> Result<reqwest::Response> {
+    let mut current = url.to_string();
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        validate_url_ssrf_with_policy(&current, policy).await?;
+
+        let response = SAFE_HTTP_CLIENT
+            .get(&current)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .timeout(timeout)
+            .send()
+            .await
+            .with_context(|| {
+                format!(
+                    "Failed to fetch page (timeout {}s): {}",
+                    timeout.as_secs(),
+                    current
+                )
+            })?;
+
+        if !response.status().is_redirection() {
+            return Ok(response);
+        }
+
+        let Some(location) = response.headers().get(reqwest::header::LOCATION) else {
+            anyhow::bail!("Redirect response without Location header: {}", current);
+        };
+        let location = location.to_str().map_err(|e| {
+            anyhow::anyhow!("Invalid Location header on redirect from '{}': {}", current, e)
+        })?;
+        let next = reqwest::Url::parse(&current)
+            .map_err(|e| anyhow::anyhow!("Invalid URL '{}': {}", current, e))?
+            .join(location)
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Invalid redirect target '{}' from '{}': {}",
+                    location,
+                    current,
+                    e
+                )
+            })?;
+
+        info!("Web search: redirect hop {} -> {}", hop + 1, next);
+        current = next.to_string();
+    }
+    anyhow::bail!(
+        "Too many redirects (more than {} hops): {}",
+        MAX_REDIRECT_HOPS,
+        url
+    )
+}
+
 fn validate_url(url: &str) -> Result<()> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         anyhow::bail!("URL scheme not allowed: {}", url);
@@ -556,7 +845,17 @@ fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
 
 /// Validate a URL for SSRF: scheme check + hostname resolution + IP block check.
 /// Resolves the hostname and rejects if any resolved IP is in a blocked range.
+/// Production fetches go through [`safe_get`], which validates per hop; this
+/// wrapper remains for direct validation (tests).
+#[cfg(test)]
 async fn validate_url_ssrf(url: &str) -> Result<()> {
+    validate_url_ssrf_with_policy(url, &FetchPolicy::default()).await
+}
+
+/// Same as [`validate_url_ssrf`], but with an explicit policy (tests use it to
+/// exempt the loopback test server). Validated IPs are pinned in
+/// [`PINNED_DNS`], so the subsequent fetch connects to exactly these addresses.
+async fn validate_url_ssrf_with_policy(url: &str, policy: &FetchPolicy) -> Result<()> {
     validate_url(url)?;
     let parsed =
         reqwest::Url::parse(url).map_err(|e| anyhow::anyhow!("Invalid URL '{}': {}", url, e))?;
@@ -564,32 +863,37 @@ async fn validate_url_ssrf(url: &str) -> Result<()> {
         .host_str()
         .ok_or_else(|| anyhow::anyhow!("URL has no host: {}", url))?;
 
-    // If host is already an IP literal, check directly.
+    // If host is already an IP literal, check it directly. IP-literal hosts
+    // skip DNS resolution entirely, so no pinning is needed.
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        if is_blocked_ip(ip) {
+        if !policy.is_exempt(host) && is_blocked_ip(ip) {
             anyhow::bail!("Blocked IP address (SSRF protection): {}", host);
         }
         return Ok(());
     }
 
     // Strip port if present for lookup.
-    let lookup_host = host.to_string();
     let port = parsed.port_or_known_default().unwrap_or(80);
-    let addr = format!("{}:{}", lookup_host, port);
 
-    let addrs = tokio::net::lookup_host(&addr)
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|e| anyhow::anyhow!("DNS resolution failed for '{}': {}", host, e))?;
+        .map_err(|e| anyhow::anyhow!("DNS resolution failed for '{}': {}", host, e))?
+        .collect();
 
-    for resolved in addrs {
-        if is_blocked_ip(resolved.ip()) {
-            anyhow::bail!(
-                "Blocked IP address (SSRF protection): {} resolves to {}",
-                host,
-                resolved.ip()
-            );
+    if !policy.is_exempt(host) {
+        for resolved in &addrs {
+            if is_blocked_ip(resolved.ip()) {
+                anyhow::bail!(
+                    "Blocked IP address (SSRF protection): {} resolves to {}",
+                    host,
+                    resolved.ip()
+                );
+            }
         }
     }
+
+    // Pin the validated answers so the fetch below connects to exactly these IPs.
+    pin_host(host, addrs.iter().map(|a| a.ip()).collect());
     Ok(())
 }
 
@@ -654,20 +958,15 @@ pub async fn fetch_urls_context(urls: &[String]) -> (String, Vec<String>, u32, u
 
 async fn fetch_wikipedia_content(url: &str) -> Result<String> {
     use scraper::{Html, Selector};
+    let cache_key = format!("w|{}", normalize_url(url));
+    if let Some(hit) = PAGE_CACHE.get(&cache_key) {
+        info!("Web search: page cache hit: {}", url);
+        return Ok(hit);
+    }
     info!("Web search: fetching Wikipedia: {}", url);
-    validate_url(url)?;
 
-    let client = &super::HTTP_CLIENT;
-    let html = client
-        .get(url)
-        .header(
-            "User-Agent",
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        )
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await
-        .context(format!("Failed to fetch Wikipedia page (timeout 5s): {}", url))?
+    let html = safe_get(url, &FetchPolicy::default(), Duration::from_secs(5))
+        .await?
         .text()
         .await
         .context(format!("Failed to read Wikipedia content: {}", url))?;
@@ -695,25 +994,21 @@ async fn fetch_wikipedia_content(url: &str) -> Result<String> {
         clean_html_text(&html)
     };
 
-    Ok(format!("## [{}]({})\n\n{}", title, url, content_text))
+    let content = format!("## [{}]({})\n\n{}", title, url, content_text);
+    PAGE_CACHE.insert(cache_key, content.clone());
+    Ok(content)
 }
 
 async fn fetch_other_content(url: &str) -> Result<String> {
     use scraper::{Html, Selector};
+    let cache_key = format!("p|{}", normalize_url(url));
+    if let Some(hit) = PAGE_CACHE.get(&cache_key) {
+        info!("Web search: page cache hit: {}", url);
+        return Ok(hit);
+    }
     info!("Web search: fetching page: {}", url);
-    validate_url_ssrf(url).await?;
 
-    let client = &super::HTTP_CLIENT;
-    let response = client
-        .get(url)
-        .header(
-            "User-Agent",
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        )
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-        .context(format!("Failed to fetch page (timeout 10s): {}", url))?;
+    let response = safe_get(url, &FetchPolicy::default(), Duration::from_secs(10)).await?;
 
     let content_type = response
         .headers()
@@ -803,7 +1098,9 @@ async fn fetch_other_content(url: &str) -> Result<String> {
         text.len()
     );
 
-    Ok(format!("## [{}]({})\n\n{}", title, url, text))
+    let content = format!("## [{}]({})\n\n{}", title, url, text);
+    PAGE_CACHE.insert(cache_key, content.clone());
+    Ok(content)
 }
 
 fn extract_main_content(document: &scraper::Html, url: &str) -> String {
@@ -891,6 +1188,7 @@ fn extract_main_content(document: &scraper::Html, url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     #[test]
     fn extract_source_url_plain_link() {
@@ -962,6 +1260,24 @@ mod tests {
         assert!(needs_search("$web."));
         assert!(needs_search("$web,"));
         assert!(needs_search("ask $web?"));
+    }
+
+    #[test]
+    fn needs_search_valid_trigger_before_webui() {
+        // The last `$web` match is inside `$webui`; the earlier standalone
+        // `$web` must still trigger. (Regression: only the last occurrence
+        // used to be inspected, silently ignoring the valid trigger.)
+        assert!(needs_search("search $web for X, but the $webui option is off"));
+    }
+
+    #[test]
+    fn needs_search_standalone_then_compound() {
+        assert!(needs_search("$web query, see $webui docs"));
+    }
+
+    #[test]
+    fn needs_search_all_occurrences_compound() {
+        assert!(!needs_search("$webui and $webui again"));
     }
 
     #[test]
@@ -1110,5 +1426,196 @@ mod tests {
     async fn validate_url_ssrf_allows_public_ip() {
         let result = validate_url_ssrf("http://8.8.8.8/").await;
         assert!(result.is_ok());
+    }
+
+    // -----------------------------------------------------------------------
+    // SSRF-safe fetching (safe_get / PinningResolver)
+    // -----------------------------------------------------------------------
+
+    /// Spawns a small HTTP server on 127.0.0.1:0 with redirect routes and
+    /// returns the bound port.
+    async fn spawn_redirect_server() -> u16 {
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+        use axum::Router;
+
+        async fn start() -> impl IntoResponse {
+            (StatusCode::FOUND, [(axum::http::header::LOCATION, "/middle")])
+        }
+        async fn middle() -> impl IntoResponse {
+            (StatusCode::FOUND, [(axum::http::header::LOCATION, "/end")])
+        }
+        async fn end() -> &'static str {
+            "final-body"
+        }
+        async fn to_private() -> impl IntoResponse {
+            (
+                StatusCode::FOUND,
+                [(axum::http::header::LOCATION, "http://192.168.1.1/steal")],
+            )
+        }
+        async fn loop_() -> impl IntoResponse {
+            (StatusCode::FOUND, [(axum::http::header::LOCATION, "/loop")])
+        }
+
+        let app = Router::new()
+            .route("/start", get(start))
+            .route("/middle", get(middle))
+            .route("/end", get(end))
+            .route("/toprivate", get(to_private))
+            .route("/loop", get(loop_));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        port
+    }
+
+    /// Policy exempting the loopback test server from the SSRF blocklist.
+    fn test_policy() -> FetchPolicy {
+        FetchPolicy::default().with_allowed_host("127.0.0.1")
+    }
+
+    #[tokio::test]
+    async fn safe_get_follows_redirect_chain() {
+        let port = spawn_redirect_server().await;
+        let response = safe_get(
+            &format!("http://127.0.0.1:{}/start", port),
+            &test_policy(),
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("redirect chain should be followed");
+        assert_eq!(response.text().await.unwrap(), "final-body");
+    }
+
+    #[tokio::test]
+    async fn safe_get_blocks_redirect_to_private_ip() {
+        let port = spawn_redirect_server().await;
+        let err = safe_get(
+            &format!("http://127.0.0.1:{}/toprivate", port),
+            &test_policy(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("SSRF"),
+            "expected SSRF block, got: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn safe_get_errors_on_redirect_loop() {
+        let port = spawn_redirect_server().await;
+        let err = safe_get(
+            &format!("http://127.0.0.1:{}/loop", port),
+            &test_policy(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("Too many redirects"),
+            "expected hop-limit error, got: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn pinning_resolver_returns_pinned_ips() {
+        pin_host("pinned-test.invalid", vec!["93.184.216.34".parse().unwrap()]);
+        let name = reqwest::dns::Name::from_str("pinned-test.invalid").unwrap();
+        let addrs: Vec<_> = PinningResolver.resolve(name).await.unwrap().collect();
+        assert_eq!(
+            addrs,
+            vec![SocketAddr::new("93.184.216.34".parse().unwrap(), 0)]
+        );
+    }
+
+    #[tokio::test]
+    async fn pinning_resolver_falls_back_to_system() {
+        // "localhost" is never pinned by any test, so the system resolver must answer.
+        let name = reqwest::dns::Name::from_str("localhost").unwrap();
+        let addrs: Vec<_> = PinningResolver.resolve(name).await.unwrap().collect();
+        assert!(!addrs.is_empty());
+        assert!(addrs.iter().all(|a| a.ip().is_loopback()));
+    }
+
+    // -----------------------------------------------------------------------
+    // Caching
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn ttl_cache_hit_and_expiry() {
+        let cache: TtlCache<u32> = TtlCache::new(Duration::from_millis(50));
+        cache.insert("k".to_string(), 7);
+        assert_eq!(cache.get("k"), Some(7));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(cache.get("k"), None);
+    }
+
+    #[test]
+    fn ttl_cache_evicts_at_cap() {
+        let cache: TtlCache<u32> = TtlCache::new(Duration::from_secs(60));
+        for i in 0..CACHE_MAX_ENTRIES as u32 {
+            cache.insert(format!("k{}", i), i);
+        }
+        assert_eq!(cache.len(), CACHE_MAX_ENTRIES);
+        cache.insert("overflow".to_string(), u32::MAX);
+        assert_eq!(cache.len(), CACHE_MAX_ENTRIES);
+        assert_eq!(cache.get("overflow"), Some(u32::MAX));
+    }
+
+    // -----------------------------------------------------------------------
+    // URL normalization / dedup
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn normalize_url_lowercase_scheme_host_drop_fragment() {
+        assert_eq!(
+            normalize_url("HTTPS://Example.COM/Path#section"),
+            "https://example.com/Path"
+        );
+    }
+
+    #[test]
+    fn normalize_url_strips_default_port() {
+        assert_eq!(
+            normalize_url("https://example.com:443/x"),
+            "https://example.com/x"
+        );
+        assert_eq!(
+            normalize_url("http://example.com:80/x"),
+            "http://example.com/x"
+        );
+    }
+
+    #[test]
+    fn normalize_url_keeps_path_case_and_query() {
+        assert_eq!(
+            normalize_url("https://example.com/Search?q=Rust#x"),
+            "https://example.com/Search?q=Rust"
+        );
+    }
+
+    #[test]
+    fn normalize_url_falls_back_on_parse_failure() {
+        assert_eq!(normalize_url("  not a url  "), "not a url");
+    }
+
+    #[test]
+    fn is_excluded_url_matches_after_normalization() {
+        let excluded: HashSet<String> = [normalize_url("https://Example.com/a#top")]
+            .into_iter()
+            .collect();
+        assert!(is_excluded_url("https://example.com/a", &excluded));
+        // Different query -> different page -> not excluded.
+        assert!(!is_excluded_url("https://example.com/a?x=1", &excluded));
+        assert!(!is_excluded_url("https://example.com/b", &excluded));
     }
 }

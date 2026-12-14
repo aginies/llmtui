@@ -21,15 +21,23 @@ fn log(cb: &LogCallback, msg: String) {
     }
 }
 
-/// Extract the text content of the last message from a chat-completions request.
-/// Returns None if the content is not a supported type (String or Array of text parts).
+/// Extract the text content of the last *user* message from a chat-completions
+/// request.
+///
+/// Clients may append assistant or system messages after the user's turn (or
+/// send history where the final element isn't the user's), so we scan
+/// backwards for the most recent message with `role: "user"` instead of
+/// blindly taking the last element — otherwise the search would run against
+/// assistant/system text.
+/// Returns None if there is no user message or its content is not a supported
+/// type (String or Array of text parts).
 fn extract_last_message_content(messages: &serde_json::Value) -> Option<String> {
     let messages_array = messages.get("messages").and_then(|m| m.as_array())?;
-    if messages_array.is_empty() {
-        return None;
-    }
-    let last_msg = messages_array.last().unwrap();
-    let user_content = last_msg.get("content")?;
+    let last_user_msg = messages_array
+        .iter()
+        .rev()
+        .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))?;
+    let user_content = last_user_msg.get("content")?;
     match user_content {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Array(parts) => {
@@ -135,12 +143,16 @@ pub async fn build_injected_prompt(
     let engine_url = web_search_engine_url.to_string();
     let api_key = web_search_api_key.to_string();
     let fetch_urls = urls.clone();
+    // URLs already fetched explicitly via `$furl`: search results pointing at
+    // them are skipped, so each page is fetched at most once per request.
+    let exclude_urls = urls.clone();
 
     let (search_handle, fetch_handle) = (do_search && !query.is_empty(), do_fetch);
 
     let search_task = if search_handle {
         Some(tokio::spawn(async move {
-            web_search::gather_search_context(&query, &engine, &engine_url, &api_key).await
+            web_search::gather_search_context(&query, &engine, &engine_url, &api_key, &exclude_urls)
+                .await
         }))
     } else {
         None
@@ -337,5 +349,73 @@ pub async fn build_injected_prompt(
     InjectedPrompt {
         content: new_content,
         performed: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn last_message_content_plain_user() {
+        let req = json!({"messages": [{"role": "user", "content": "hello $web world"}]});
+        assert_eq!(
+            extract_last_message_content(&req).as_deref(),
+            Some("hello $web world")
+        );
+    }
+
+    #[test]
+    fn last_message_content_skips_trailing_assistant() {
+        // Some clients append an assistant message after the user's turn;
+        // the search must run against the user's text, not the assistant's.
+        let req = json!({"messages": [
+            {"role": "user", "content": "search $web for cats"},
+            {"role": "assistant", "content": "sure!"}
+        ]});
+        assert_eq!(
+            extract_last_message_content(&req).as_deref(),
+            Some("search $web for cats")
+        );
+    }
+
+    #[test]
+    fn last_message_content_picks_last_user_not_first() {
+        let req = json!({"messages": [
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": "first answer"},
+            {"role": "user", "content": "$web second question"}
+        ]});
+        assert_eq!(
+            extract_last_message_content(&req).as_deref(),
+            Some("$web second question")
+        );
+    }
+
+    #[test]
+    fn last_message_content_none_without_user_message() {
+        let req = json!({"messages": [{"role": "system", "content": "you are helpful"}]});
+        assert_eq!(extract_last_message_content(&req), None);
+    }
+
+    #[test]
+    fn last_message_content_empty_messages() {
+        let req = json!({"messages": []});
+        assert_eq!(extract_last_message_content(&req), None);
+    }
+
+    #[test]
+    fn last_message_content_array_parts() {
+        let req = json!({"messages": [
+            {"role": "user", "content": [
+                {"type": "text", "text": "part one"},
+                {"type": "text", "text": "part two"}
+            ]}
+        ]});
+        assert_eq!(
+            extract_last_message_content(&req).as_deref(),
+            Some("part one part two")
+        );
     }
 }
