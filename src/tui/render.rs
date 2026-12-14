@@ -22,6 +22,18 @@ pub fn render(f: &mut Frame, app: &mut App) {
         return;
     }
 
+    // Root layout: content area + dedicated bottom hints bar (1 row).
+    let root = ratatui::layout::Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .margin(0)
+        .constraints([
+            ratatui::layout::Constraint::Fill(1),
+            ratatui::layout::Constraint::Length(1),
+        ])
+        .split(f.area());
+    let content_area = root[0];
+    let hints_area = root[1];
+
     let is_search = matches!(app.models_mode, ModelsMode::Search { .. });
     let active_model_visible = app.is_panel_visible(4) && !is_search;
     let log_visible = app.is_panel_visible(5);
@@ -34,7 +46,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 ratatui::layout::Constraint::Length(1),
                 ratatui::layout::Constraint::Fill(1),
             ])
-            .split(f.area())
+            .split(content_area)
     } else {
         let active_model_constraint = if active_model_visible {
             ratatui::layout::Constraint::Length(6)
@@ -69,7 +81,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 active_model_constraint,
                 bottom_constraint,
             ])
-            .split(f.area())
+            .split(content_area)
     };
 
     let status_lines = status::render_status_bar(app, chunks[0]);
@@ -79,6 +91,8 @@ pub fn render(f: &mut Frame, app: &mut App) {
     if app.log.log_expanded {
         let log_area = chunks[1];
         panel::log::render(f, log_area, app);
+        render_hints(f, app, hints_area);
+        toast::render_toasts(f, f.area(), &app.ui.toast_queue);
         return;
     }
 
@@ -300,19 +314,13 @@ pub fn render(f: &mut Frame, app: &mut App) {
         );
     }
 
-    // Bottom hints bar (standard TUI convention: keybindings at the bottom)
-    let hints_area = ratatui::layout::Rect {
-        y: f.area().height.saturating_sub(1),
-        height: 1,
-        ..f.area()
-    };
-    let hints_line = render_hints_line(app, hints_area);
-    let hints_block = ratatui::widgets::Block::default()
-        .style(Style::default().bg(BG_DARK));
-    f.render_widget(
-        ratatui::widgets::Paragraph::new(hints_line).block(hints_block),
-        hints_area,
-    );
-
+    render_hints(f, app, hints_area);
     toast::render_toasts(f, f.area(), &app.ui.toast_queue);
+}
+
+/// Render the bottom hints bar in its dedicated layout row.
+fn render_hints(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
+    let hints_line = render_hints_line(app, area);
+    let hints_block = Block::default().style(Style::default().bg(BG_DARK));
+    f.render_widget(Paragraph::new(hints_line).block(hints_block), area);
 }
