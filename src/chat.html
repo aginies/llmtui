@@ -283,6 +283,14 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 .trip-modal-btns button { background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.28); color: #f1f5f9; cursor: pointer; font-size: 0.8rem; font-family: inherit; padding: 5px 12px; border-radius: 8px; transition: background 0.12s; }
 .trip-modal-btns button:hover { background: rgba(255, 255, 255, 0.24); }
 .trip-modal-frame { flex: 1; width: 100%; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 12px; background: #fff; }
+.trip-edit-overlay { position: fixed; inset: 0; z-index: 1250; background: rgba(8, 12, 20, 0.6); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.trip-edit-box { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 20px; max-width: 680px; width: 100%; max-height: 80vh; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 8px 40px rgba(0,0,0,.35); }
+.trip-edit-title { font-weight: 600; font-size: .95rem; color: var(--fg); }
+.trip-edit-textarea { flex: 1; min-height: 260px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; padding: 12px; resize: vertical; outline: none; line-height: 1.5; }
+.trip-edit-textarea:focus { border-color: var(--accent); }
+.trip-edit-bar { display: flex; gap: 8px; justify-content: flex-end; }
+.trip-edit-bar button { background: none; border: 1px solid var(--border); color: var(--fg); cursor: pointer; font-size: .82rem; font-family: inherit; padding: 6px 16px; border-radius: 8px; transition: color .12s, border-color .12s, background .12s; }
+.trip-edit-bar button:hover { color: var(--accent); border-color: var(--accent); background: var(--hover); }
 #input { flex: 1; padding: 10px 12px; background: none; border: none; color: var(--fg); font-family: inherit; font-size: 1.0rem; line-height: 1.45; outline: none; resize: none; overflow-y: hidden; min-height: 24px; max-height: 40vh; }
 #input::placeholder { color: var(--muted); }
 #send { padding: 10px 22px; background: var(--accent); border: none; color: #fff; cursor: pointer; font-weight: bold; border-radius: 8px; font-size: 0.95rem; font-family: inherit; transition: filter 0.12s, transform 0.12s; }
@@ -426,6 +434,55 @@ let autoScroll = localStorage.getItem(AUTOSCROLL_KEY) !== 'false';
 /// Whether the server has web search enabled (gates the per-conv toggle).
 let webSearchAvailable = false;
 let tripGenerating = false; // travel-mode page generation in flight
+let tripAbort = null;     // AbortController for cancelling generation
+/// Simple repair for truncated JSON: try appending missing } and ] characters.
+function repairTruncatedJson(text) {
+  let best = null;
+  // Try the text as-is first, then with common truncation fixes.
+  const candidates = [text];
+  if (text.trim().startsWith('{')) {
+    // Count brace/bracket imbalance.
+    let braces = 0, brackets = 0, inString = false, escaped = false;
+    for (const ch of text) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === '"') { inString = !inString; continue; }
+      if (inString) continue;
+      if (ch === '{') braces++;
+      if (ch === '}') braces--;
+      if (ch === '[') brackets++;
+      if (ch === ']') brackets--;
+    }
+    const closing = '}'.repeat(Math.max(0, braces)) + ']'.repeat(Math.max(0, brackets));
+    if (closing) {
+      candidates.push(text + closing);
+      // Also try without trailing comma (common in truncated objects).
+      const trimmed = text.trimEnd();
+      if (trimmed.endsWith(',')) {
+        const noComma = trimmed.slice(0, -1);
+        candidates.push(noComma + closing);
+        // Re-count after removing comma (it could have been a string comma).
+        let b2 = 0, b3 = 0, ins2 = false, esc2 = false;
+        for (const ch of noComma) {
+          if (esc2) { esc2 = false; continue; }
+          if (ch === '\\') { esc2 = true; continue; }
+          if (ch === '"') { ins2 = !ins2; continue; }
+          if (ins2) continue;
+          if (ch === '{') b2++;
+          if (ch === '}') b2--;
+          if (ch === '[') b3++;
+          if (ch === ']') b3--;
+        }
+        const closing2 = '}'.repeat(Math.max(0, b2)) + ']'.repeat(Math.max(0, b3));
+        if (closing2 !== closing) candidates.push(noComma + closing2);
+      }
+    }
+  }
+  for (const c of candidates) {
+    try { best = JSON.parse(c); break; } catch (e) {}
+  }
+  return best;
+}
 // Unsent input text, per conversation id ({ convId: text }).
 let drafts = {};
 let draftTimer = null;
@@ -509,6 +566,10 @@ const I18N = {
     'travel.close': 'Close',
     'travel.error': 'Trip page generation failed',
     'travel.card': 'Trip page',
+    'travel.edit': 'Edit',
+    'travel.cancel': 'Cancel',
+    'travel.rerender': 'Apply',
+    'travel.editTitle': 'Edit trip data',
     'trip.flights': 'Flights',
     'trip.hotel': 'Hotel',
     'trip.reservations': 'Reservations',
@@ -597,6 +658,10 @@ const I18N = {
     'travel.close': 'Fermer',
     'travel.error': 'Échec de la génération de la page voyage',
     'travel.card': 'Page voyage',
+    'travel.edit': 'Modifier',
+    'travel.cancel': 'Annuler',
+    'travel.rerender': 'Appliquer',
+    'travel.editTitle': 'Modifier les données du voyage',
     'trip.flights': 'Vols',
     'trip.hotel': 'Hôtel',
     'trip.reservations': 'Réservations',
@@ -685,6 +750,10 @@ const I18N = {
     'travel.close': 'Chiudi',
     'travel.error': 'Generazione della pagina di viaggio non riuscita',
     'travel.card': 'Pagina di viaggio',
+    'travel.edit': 'Modifica',
+    'travel.cancel': 'Annulla',
+    'travel.rerender': 'Applica',
+    'travel.editTitle': 'Modifica i dati del viaggio',
     'trip.flights': 'Voli',
     'trip.hotel': 'Hotel',
     'trip.reservations': 'Prenotazioni',
@@ -1920,7 +1989,7 @@ function renderConvList() {
     meta.className = 'conv-meta';
     const name = document.createElement('span');
     name.className = 'conv-name';
-    name.textContent = conversations[id].name;
+    name.textContent = conversations[id].name + (conversations[id].travelMode ? ' \u2708\uFE0F' : '');
     name.title = conversations[id].name;
     name.addEventListener('dblclick', (e) => {
       e.stopPropagation();
@@ -2063,6 +2132,11 @@ function buildMsgEl(msg, msgIndex) {
       dlBtn.addEventListener('click', () => downloadTripPage(msg.trip));
       btns.appendChild(viewBtn);
       btns.appendChild(dlBtn);
+      const editBtn = document.createElement('button');
+      editBtn.className = 'msg-action-btn';
+      editBtn.textContent = '\u270F\uFE0F ' + t('travel.edit');
+      editBtn.addEventListener('click', () => editTripJson(msg, div));
+      btns.appendChild(editBtn);
       card.appendChild(cardLabel);
       card.appendChild(btns);
       body.appendChild(card);
@@ -2427,12 +2501,14 @@ function toApiMsgs() {
 /// [TRIP_DATA]{json}[/TRIP_DATA] block. The JSON is validated server-side
 /// when the page is rendered; here we only parse and store it.
 async function generateTripPage() {
-  if (tripGenerating) return;
+  // Click during generation → cancel.
+  if (tripGenerating) { if (tripAbort) tripAbort.abort(); return; }
   const conv = conversations[currentConvId];
   if (!conv) return;
   tripGenerating = true;
+  tripAbort = new AbortController();
   const btn = DOM.travelGenBtn;
-  if (btn) { btn.disabled = true; btn.textContent = t('travel.generating'); }
+  if (btn) { btn.textContent = t('travel.cancel'); }
   try {
     const msgs = toApiMsgs();
     if (conv.travelMode) msgs.unshift({ role: 'system', content: TRAVEL_PERSONA });
@@ -2440,7 +2516,8 @@ async function generateTripPage() {
     const resp = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ model: modelName || 'local-model', messages: msgs, stream: false })
+      body: JSON.stringify({ model: modelName || 'local-model', messages: msgs, stream: false }),
+      signal: tripAbort.signal
     });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const data = await resp.json();
@@ -2450,7 +2527,7 @@ async function generateTripPage() {
     if (m) {
       // Models sometimes wrap the JSON in code fences despite instructions.
       const jsonText = m[1].trim().replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '');
-      try { trip = JSON.parse(jsonText); } catch (e) { trip = null; }
+      trip = repairTruncatedJson(jsonText);
     }
     if (trip && trip.title) {
       conv.messages.push({ role: 'assistant', content: tripMarkdown(trip), trip: trip, ts: Date.now() });
@@ -2464,14 +2541,114 @@ async function generateTripPage() {
     appendMessages();
     scrollToBottom(DOM.messages);
   } catch (e) {
-    conv.messages.push({ role: 'assistant', content: t('travel.error') + ' — ' + e.message, ts: Date.now(), error: true });
-    saveConversations();
-    appendMessages();
+    if (e.name !== 'AbortError') {
+      conv.messages.push({ role: 'assistant', content: t('travel.error') + ' — ' + e.message, ts: Date.now(), error: true });
+      saveConversations();
+      appendMessages();
+    }
   } finally {
     tripGenerating = false;
+    tripAbort = null;
     if (btn) { btn.disabled = false; }
     updateTravelBtn();
   }
+}
+
+/// Open a modal to edit the trip JSON and re-render the page.
+function editTripJson(msg, msgEl) {
+  const trip = msg.trip;
+  if (!trip) return;
+  // Remove existing edit modal and backdrop if any.
+  closeTripEdit();
+  const overlay = document.createElement('div');
+  overlay.className = 'trip-edit-overlay';
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeTripEdit(); });
+  const box = document.createElement('div');
+  box.className = 'trip-edit-box';
+  const title = document.createElement('div');
+  title.className = 'trip-edit-title';
+  title.textContent = t('travel.editTitle');
+  const textarea = document.createElement('textarea');
+  textarea.className = 'trip-edit-textarea';
+  textarea.value = JSON.stringify(trip, null, 2);
+  textarea.spellcheck = false;
+  const bar = document.createElement('div');
+  bar.className = 'trip-edit-bar';
+  const applyBtn = document.createElement('button');
+  applyBtn.textContent = t('travel.rerender');
+  applyBtn.addEventListener('click', () => rerenderTripJson(msg, msgEl, textarea.value));
+  const cancelBtn = document.createElement('button');
+  cancelBtn.textContent = t('travel.close');
+  cancelBtn.addEventListener('click', closeTripEdit);
+  bar.appendChild(applyBtn);
+  bar.appendChild(cancelBtn);
+  box.appendChild(title);
+  box.appendChild(textarea);
+  box.appendChild(bar);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  textarea.focus();
+  document.addEventListener('keydown', tripEditKey);
+}
+
+function tripEditKey(e) {
+  if (e.key === 'Escape') closeTripEdit();
+}
+
+function closeTripEdit() {
+  const overlay = document.querySelector('.trip-edit-overlay');
+  if (overlay) overlay.remove();
+  document.removeEventListener('keydown', tripEditKey);
+}
+
+async function rerenderTripJson(msg, msgEl, rawJson) {
+  let trip;
+  try { trip = JSON.parse(rawJson); } catch (e) {
+    alert(t('travel.error') + ': ' + e.message);
+    return;
+  }
+  if (!trip.title) {
+    alert(t('travel.error') + ': title required');
+    return;
+  }
+  // Validate server-side by re-rendering; on failure keep old data.
+  try {
+    const resp = await fetch('/api/travel/render', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(trip)
+    });
+    if (!resp.ok) {
+      const detail = (await resp.text()).slice(0, 200);
+      alert(t('travel.error') + ' — ' + detail);
+      return;
+    }
+  } catch (e) {
+    alert(t('travel.error') + ' — ' + e.message);
+    return;
+  }
+  // Update the stored trip data and re-render the card.
+  msg.trip = trip;
+  msg.content = tripMarkdown(trip);
+  saveConversations();
+  if (msgEl) {
+    const card = msgEl.querySelector('.trip-card');
+    if (card) {
+      // Refresh the trip card label.
+      const label = card.querySelector('.trip-card-label');
+      if (label) label.textContent = '\uD83D\uDDFA\uFE0F ' + (trip.title || t('travel.card'));
+    }
+    // Re-render the message content (Markdown summary).
+    const body = msgEl.querySelector('.msg-body');
+    if (body) {
+      const mdEl = body.querySelector('.msg-md');
+      if (mdEl) {
+        mdEl.innerHTML = marked.parse(tripMarkdown(trip) || '');
+        decorateCodeBlocks(mdEl);
+      }
+    }
+  }
+  closeTripEdit();
 }
 
 /// Markdown summary of a trip JSON — displayed in the chat and kept in
