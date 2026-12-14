@@ -2,7 +2,6 @@ use super::App;
 use super::{Line, Modifier, Span, Style};
 use crate::tui::app::{ActivePanel, GlobalMode, ModelsMode};
 use crate::tui::colors::*;
-use crate::tui::render::hints::render_hints_line;
 use ratatui::layout::Rect;
 
 pub fn render_status_bar(app: &App, panel_area: Rect) -> Vec<Line<'static>> {
@@ -256,7 +255,6 @@ pub fn render_status_bar(app: &App, panel_area: Rect) -> Vec<Line<'static>> {
     status_parts.push(Span::styled("]", Style::default().fg(DIM_GRAY)));
 
     lines.push(Line::from(status_parts));
-    lines.push(render_hints_line(app, panel_area));
     lines
 }
 

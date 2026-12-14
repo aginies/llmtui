@@ -9,6 +9,7 @@ use crate::tui::app::{ActivePanel, App, ModelsMode};
 use crate::tui::colors::*;
 use crate::tui::panel;
 use crate::tui::render_vertical_scrollbar;
+use crate::tui::render::hints::render_hints_line;
 use crate::tui::toast;
 
 mod hints;
@@ -30,7 +31,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
             .direction(ratatui::layout::Direction::Vertical)
             .margin(0)
             .constraints([
-                ratatui::layout::Constraint::Length(2),
+                ratatui::layout::Constraint::Length(1),
                 ratatui::layout::Constraint::Fill(1),
             ])
             .split(f.area())
@@ -63,7 +64,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
             .direction(ratatui::layout::Direction::Vertical)
             .margin(0)
             .constraints([
-                ratatui::layout::Constraint::Length(2),
+                ratatui::layout::Constraint::Length(1),
                 ratatui::layout::Constraint::Fill(3),
                 active_model_constraint,
                 bottom_constraint,
@@ -298,6 +299,20 @@ pub fn render(f: &mut Frame, app: &mut App) {
             downloads_focused,
         );
     }
+
+    // Bottom hints bar (standard TUI convention: keybindings at the bottom)
+    let hints_area = ratatui::layout::Rect {
+        y: f.area().height.saturating_sub(1),
+        height: 1,
+        ..f.area()
+    };
+    let hints_line = render_hints_line(app, hints_area);
+    let hints_block = ratatui::widgets::Block::default()
+        .style(Style::default().bg(BG_DARK));
+    f.render_widget(
+        ratatui::widgets::Paragraph::new(hints_line).block(hints_block),
+        hints_area,
+    );
 
     toast::render_toasts(f, f.area(), &app.ui.toast_queue);
 }
