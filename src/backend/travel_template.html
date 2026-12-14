@@ -84,6 +84,27 @@
   }
   .maplink { text-decoration: none; opacity: .7; }
   .maplink:hover { opacity: 1; }
+  /* ---- Map spinner (hidden once tiles load) ---- */
+  .map-spinner {
+    position: absolute; inset: 0; z-index: 10; display: flex;
+    align-items: center; justify-content: center;
+    background: var(--card); border-radius: 12px;
+  }
+  .map-spinner::after {
+    content: ""; width: 32px; height: 32px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .map-loaded .map-spinner { display: none; }
+  /* Weather pulse while fetching */
+  #trip-weather .weather-pulse {
+    color: var(--muted); font-size: 1.1rem;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
   /* ---- Simple row lists (flights, reservations) ---- */
   .rows { list-style: none; padding: 0; margin: 0; }
   .rows li {
@@ -141,11 +162,25 @@
     #trip-map { height: 300px; }
   }
   @media print {
-    body { background: #fff; color: #000; }
-    nav, .map-wrap, #trip-weather { display: none; }
-    header { background: none; color: #000; padding: 12px 0; }
-    header .subtitle { color: #444; }
-    section.card { border: none; box-shadow: none; padding: 8px 0; margin-bottom: 10px; break-inside: avoid; }
+    @page { margin: 18mm 14mm; }
+    body { background: #fff; color: #000; font-size: 11pt; line-height: 1.5; }
+    nav, .map-wrap, #trip-weather, .map-spinner, .weather-pulse, footer { display: none; }
+    header { background: none; color: #000; padding: 8px 0 4px; }
+    header h1 { font-size: 1.6rem; }
+    header .subtitle { color: #444; font-size: .95rem; }
+    section.card { border: none; box-shadow: none; padding: 6px 0; margin-bottom: 8px; break-inside: avoid; }
+    .card h2::before { background: #000; }
+    .day { border-left: 2px solid #000; padding: 8px 10px; break-inside: avoid; }
+    .day h3 { font-size: .95rem; }
+    .items li { display: block; padding: 4px 0; border-top: 1px dotted #ccc; }
+    .items .travel-conn { padding-left: 0; font-style: italic; }
+    .time { display: inline-block; width: 52px; margin-right: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; }
+    .paid { background: none; border: 1px solid #333; padding: 0 6px; }
+    .gems ul { display: block; }
+    .gems li { break-inside: avoid; }
+    a[href]::after { content: " (" attr(href) ")"; font-size: .78em; color: #555; }
+    a.maplink::after { content: none; }
+    a[href^="#"]::after { content: none; }
   }
 </style>
 </head>
@@ -158,7 +193,7 @@
 <main>
   <section class="card" id="weather-card" hidden>
     <h2>{{WEATHER_LABEL}}</h2>
-    <div id="trip-weather"></div>
+    <div id="trip-weather"><span class="weather-pulse">…</span></div>
   </section>
   {{CONTENT}}
 </main>
@@ -172,15 +207,35 @@
   // --- Map ---
   if (window.L && document.getElementById('trip-map')) {
     var map = L.map('trip-map').setView(TRIP_MAP.center, 13);
-    // NOTE: tile.openstreetmap.org enforces the OSMF tile usage policy (a valid
-    // Referer is required since 2026); pages opened from file:// or inside a
-    // blob: iframe cannot send one and get blocked ("app is not following the
-    // usage policy"). CARTO basemaps serve OSM-derived tiles with no Referer
-    // requirement — attribution stays: © OpenStreetMap contributors, © CARTO.
-    L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
+    // Primary tile provider: CARTO Voyager (no Referer required, works on
+    // file:// and blob: pages). If tiles fail to load (CDN down), fall back
+    // through two alternates before giving up.
+    var TILE_URLS = [
+      'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+      'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+    ];
+    var tileErrors = 0;
+    var MAX_ERRORS = 4; // consecutive failures before switching provider
+    var tileUrlIdx = 0;
+    function tileUrl() { return TILE_URLS[tileUrlIdx]; }
+    var tileLayer = L.tileLayer(tileUrl(), {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
     }).addTo(map);
+    tileLayer.on('tileerror', function () {
+      tileErrors++;
+      if (tileErrors >= MAX_ERRORS && tileUrlIdx + 1 < TILE_URLS.length) {
+        tileErrors = 0;
+        tileUrlIdx++;
+        tileLayer.setUrl(tileUrl());
+      }
+    });
+    // Hide the loading spinner once the first tile arrives.
+    tileLayer.on('tileload', function () {
+      var wrap = document.querySelector('.map-wrap');
+      if (wrap) wrap.classList.add('map-loaded');
+    });
     function escHtml(s) {
       return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -232,7 +287,11 @@
     }
     el.innerHTML = html;
     card.hidden = false;
-  }).catch(function () { /* weather is a bonus: fail silently */ });
+  }).catch(function () {
+    // Weather is a bonus — clear the pulse, hide the card on failure.
+    el.innerHTML = '';
+    card.hidden = true;
+  });
 })();
 </script>
 </body>

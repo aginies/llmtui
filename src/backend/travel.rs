@@ -546,7 +546,7 @@ pub fn render_trip_html(trip: &TripData) -> Result<String> {
         sections.push((
             "map",
             label(lang, "map").to_string(),
-            "<div class=\"map-wrap\"><div id=\"trip-map\"></div></div>".to_string(),
+            "<div class=\"map-wrap\"><div class=\"map-spinner\"></div><div id=\"trip-map\"></div></div>".to_string(),
         ));
     }
     sections.push(("reservations", label(lang, "reservations").to_string(), render_reservations(trip)));
@@ -686,6 +686,8 @@ mod tests {
         assert!(html.contains("ABC123"));
         assert!(html.contains("Musée Vatican"));
         assert!(html.contains("trip-map"));
+        assert!(html.contains("map-spinner")); // loading indicator
+        assert!(html.contains("weather-pulse")); // weather loading indicator
         assert!(html.contains("<nav>")); // sticky section nav
         assert!(html.contains("id=\"sec-days\""));
         assert!(html.contains("--day-color:#7c3548")); // model's day color
@@ -801,9 +803,10 @@ mod tests {
         assert_eq!(html.matches("class=\"maplink\"").count(), 4);
         assert!(html.contains("google.com/maps/search/?api=1&amp;query=41.89%2C12.49"));
         assert!(html.contains("query=The%20Hive%20Rome"));
-        // CARTO tiles (no Referer required by OSMF policy); attribution kept
+        // CARTO Voyager primary (no Referer needed); OSM canonical as last-resort
+        // fallback (the JS switches providers on consecutive tile errors).
         assert!(html.contains("basemaps.cartocdn.com/rastertiles/voyager/"));
-        assert!(!html.contains("tile.openstreetmap.org/{z}"));
+        assert!(html.contains("tile.openstreetmap.org/{z}"));
         assert!(html.contains("carto.com/attributions"));
         // localized popup day word in the map payload
         assert!(html.contains("\"dayWord\":\"Jour\""));
