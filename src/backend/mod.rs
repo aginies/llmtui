@@ -28,6 +28,7 @@ pub mod memory;
 pub mod server;
 pub mod server_logs;
 pub mod tls;
+pub mod travel;
 pub mod web_context;
 pub mod web_search;
 pub mod ws_server;

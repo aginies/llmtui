@@ -1105,6 +1105,42 @@ async fn chat_handler() -> impl IntoResponse {
     )
 }
 
+/// POST /api/travel/render — turn travel-mode trip JSON into a standalone
+/// HTML page, offered as a download. Validation errors → 400.
+async fn travel_render(Json(trip): Json<crate::backend::travel::TripData>) -> impl IntoResponse {
+    let mut trip = trip;
+    if let Err(e) = trip.validate() {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("invalid trip data: {e}"),
+        )
+            .into_response();
+    }
+    match crate::backend::travel::render_trip_html(&trip) {
+        Ok(html) => {
+            let filename =
+                format!("trip-{}.html", crate::backend::travel::trip_slug(&trip.title));
+            let disposition = format!("attachment; filename=\"{filename}\"");
+            (
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "text/html; charset=utf-8",
+                    ),
+                    (axum::http::header::CONTENT_DISPOSITION, &disposition),
+                ],
+                html,
+            )
+                .into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("page render failed: {e}"),
+        )
+            .into_response(),
+    }
+}
+
 /// Web app manifest: the chat page can be installed as a standalone app.
 const WEB_MANIFEST: &str = r##"{
   "name": "llm-manager Chat",
@@ -1277,6 +1313,7 @@ pub async fn start_api_server(
                 .route("/v1/embeddings", post(proxy_streaming))
                 .route("/v1/models", get(proxy_streaming))
                 .route("/api/status", get(status))
+                .route("/api/travel/render", post(travel_render))
                 .fallback(proxy_streaming)
                 .layer(axum::middleware::from_fn_with_state(
                     allowed_origins.clone(),

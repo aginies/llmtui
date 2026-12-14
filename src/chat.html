@@ -265,6 +265,24 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 #web-btn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); filter: none; }
 #web-btn:disabled { opacity: 0.35; filter: grayscale(1); cursor: not-allowed; }
 #web-btn:disabled:hover { color: var(--muted); background: none; }
+#travel-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.05rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s, filter 0.12s; filter: grayscale(1); }
+#travel-btn:hover { color: var(--accent); background: var(--hover); }
+#travel-btn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); filter: none; }
+#travel-bar { display: flex; align-items: center; gap: 10px; padding: 6px 14px 0; font-size: 0.85rem; color: var(--muted); }
+#travel-bar[hidden] { display: none; }
+#travel-gen-btn { background: none; border: 1px solid var(--border); color: var(--fg); cursor: pointer; font-size: 0.82rem; font-family: inherit; padding: 5px 12px; border-radius: 8px; transition: color 0.12s, border-color 0.12s, background 0.12s; }
+#travel-gen-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--hover); }
+#travel-gen-btn:disabled { opacity: 0.5; cursor: wait; }
+.trip-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.trip-card-label { font-weight: 600; }
+.trip-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.trip-modal { position: fixed; inset: 0; z-index: 1200; background: rgba(8, 12, 20, 0.6); display: flex; flex-direction: column; padding: 16px; }
+.trip-modal-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 4px 10px; color: #eef2f9; }
+.trip-modal-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trip-modal-btns { display: flex; gap: 8px; flex: 0 0 auto; }
+.trip-modal-btns button { background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.28); color: #f1f5f9; cursor: pointer; font-size: 0.8rem; font-family: inherit; padding: 5px 12px; border-radius: 8px; transition: background 0.12s; }
+.trip-modal-btns button:hover { background: rgba(255, 255, 255, 0.24); }
+.trip-modal-frame { flex: 1; width: 100%; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 12px; background: #fff; }
 #input { flex: 1; padding: 10px 12px; background: none; border: none; color: var(--fg); font-family: inherit; font-size: 1.0rem; line-height: 1.45; outline: none; resize: none; overflow-y: hidden; min-height: 24px; max-height: 40vh; }
 #input::placeholder { color: var(--muted); }
 #send { padding: 10px 22px; background: var(--accent); border: none; color: #fff; cursor: pointer; font-weight: bold; border-radius: 8px; font-size: 0.95rem; font-family: inherit; transition: filter 0.12s, transform 0.12s; }
@@ -353,11 +371,16 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
   <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="input-area">
     <div id="attach-row"></div>
+    <div id="travel-bar" hidden>
+      <span id="travel-bar-label"></span>
+      <button id="travel-gen-btn"></button>
+    </div>
     <div id="input-row">
       <button id="attach-btn" title="Attach files">&#128206;</button>
       <input type="file" id="file-input" multiple hidden />
       <textarea id="input" rows="1" placeholder="Type message... Shift+Enter for a new line, $web to search" autocomplete="off" autocapitalize="sentences" spellcheck="false"></textarea>
       <button id="web-btn" aria-pressed="false" disabled>&#127760;</button>
+      <button id="travel-btn" aria-pressed="false">&#9992;</button>
       <button id="send">Send</button>
     </div>
   </div>
@@ -402,6 +425,7 @@ const AUTOSCROLL_KEY = 'llm-manager-autoscroll';
 let autoScroll = localStorage.getItem(AUTOSCROLL_KEY) !== 'false';
 /// Whether the server has web search enabled (gates the per-conv toggle).
 let webSearchAvailable = false;
+let tripGenerating = false; // travel-mode page generation in flight
 // Unsent input text, per conversation id ({ convId: text }).
 let drafts = {};
 let draftTimer = null;
@@ -473,7 +497,26 @@ const I18N = {
     'empty.state': 'Start a conversation — type a message below',
     'web.search.on': 'Web search ON — the model searches the web when a message needs it',
     'web.search.off': 'Web search OFF — click to enable model-evaluated web search',
-    'web.search.disabled': 'Web search is disabled on the server'
+    'web.search.disabled': 'Web search is disabled on the server',
+    'toggle.travel': 'Travel mode — plan a trip, then generate a standalone page',
+    'toggle.travel.on': 'Travel mode ON — click to disable',
+    'travel.bar.label': 'Travel mode — the assistant plans your trip',
+    'travel.generate': 'Generate final trip page',
+    'travel.generating': 'Generating…',
+    'travel.download': 'Download page',
+    'travel.view': 'View page',
+    'travel.newtab': 'New tab',
+    'travel.close': 'Close',
+    'travel.error': 'Trip page generation failed',
+    'travel.card': 'Trip page',
+    'trip.flights': 'Flights',
+    'trip.hotel': 'Hotel',
+    'trip.reservations': 'Reservations',
+    'trip.day': 'Day',
+    'trip.gems': 'Hidden gems',
+    'trip.planb': 'Plan B',
+    'trip.offbeat': 'Off the beaten path',
+    'trip.practical': 'Practical info'
   },
   fr: {
     'new.conv': 'Nouvelle conversation',
@@ -542,7 +585,26 @@ const I18N = {
     'empty.state': 'Commencez une conversation — saisissez un message ci-dessous',
     'web.search.on': 'Recherche web activée — le modèle cherchera sur le web quand un message le nécessitera',
     'web.search.off': 'Recherche web désactivée — cliquez pour activer la recherche web évaluée par le modèle',
-    'web.search.disabled': 'La recherche web est désactivée côté serveur'
+    'web.search.disabled': 'La recherche web est désactivée côté serveur',
+    'toggle.travel': 'Mode voyage — planifie un séjour, puis génère une page autonome',
+    'toggle.travel.on': 'Mode voyage activé — clique pour désactiver',
+    'travel.bar.label': 'Mode voyage — l’assistant planifie ton séjour',
+    'travel.generate': 'Générer la page finale du voyage',
+    'travel.generating': 'Génération…',
+    'travel.download': 'Télécharger la page',
+    'travel.view': 'Voir la page',
+    'travel.newtab': 'Nouvel onglet',
+    'travel.close': 'Fermer',
+    'travel.error': 'Échec de la génération de la page voyage',
+    'travel.card': 'Page voyage',
+    'trip.flights': 'Vols',
+    'trip.hotel': 'Hôtel',
+    'trip.reservations': 'Réservations',
+    'trip.day': 'Jour',
+    'trip.gems': 'Pépites',
+    'trip.planb': 'Plan B',
+    'trip.offbeat': 'Hors des sentiers battus',
+    'trip.practical': 'Infos pratiques'
   },
   it: {
     'new.conv': 'Nuova conversazione',
@@ -611,7 +673,26 @@ const I18N = {
     'empty.state': 'Inizia una conversazione — scrivi un messaggio qui sotto',
     'web.search.on': 'Ricerca web attiva — il modello cercherà sul web quando un messaggio lo richiederà',
     'web.search.off': 'Ricerca web disattivata — clicca per attivare la ricerca web valutata dal modello',
-    'web.search.disabled': 'La ricerca web è disattivata sul server'
+    'web.search.disabled': 'La ricerca web è disattivata sul server',
+    'toggle.travel': 'Modalità viaggio — pianifica un soggiorno, poi genera una pagina autonoma',
+    'toggle.travel.on': 'Modalità viaggio attiva — clicca per disattivare',
+    'travel.bar.label': 'Modalità viaggio — l’assistente pianifica il tuo soggiorno',
+    'travel.generate': 'Genera la pagina finale del viaggio',
+    'travel.generating': 'Generazione…',
+    'travel.download': 'Scarica la pagina',
+    'travel.view': 'Vedi la pagina',
+    'travel.newtab': 'Nuova scheda',
+    'travel.close': 'Chiudi',
+    'travel.error': 'Generazione della pagina di viaggio non riuscita',
+    'travel.card': 'Pagina di viaggio',
+    'trip.flights': 'Voli',
+    'trip.hotel': 'Hotel',
+    'trip.reservations': 'Prenotazioni',
+    'trip.day': 'Giorno',
+    'trip.gems': 'Perle',
+    'trip.planb': 'Piano B',
+    'trip.offbeat': 'Fuori dalle rotte turistiche',
+    'trip.practical': 'Info pratiche'
   }
 };
 
@@ -621,6 +702,41 @@ if (!I18N[currentLang]) currentLang = 'en';
 function t(key) {
   return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key;
 }
+
+// ---- Travel mode (chat-only): model-facing instructions ----
+// Prepended as a system message when the conversation has travel mode ON.
+const TRAVEL_PERSONA = [
+  'You are in TRAVEL MODE: a travel-planning assistant.',
+  'Gather from the conversation: destination, dates, travelers, budget, interests and constraints (mobility, dietary, timing).',
+  'When up-to-date information would help (hotel availability, opening hours, prices, events, weather), rely on web search — the app triggers it automatically, you do not need any special syntax.',
+  'Propose concrete, realistic itineraries: named places, rough timing, practical notes (reservations to book, neighborhoods, transport).',
+  'When the trip looks complete or the user asks for a page/guide, invite them to click the trip-page button (the one with the world-map icon) to generate a standalone HTML page; the page is built from what the conversation established.',
+  'Write all trip content in the language the user writes in.'
+].join(' ');
+
+// Sent as the final user message of the hidden generation request.
+const TRIP_GEN_INSTRUCTION = [
+  '[TRIP PAGE GENERATION]',
+  'Based on the whole conversation, produce the trip page data as a single JSON object.',
+  'Output the JSON wrapped in exactly these markers, nothing else:',
+  '[TRIP_DATA]',
+  '{ ...the JSON... }',
+  '[/TRIP_DATA]',
+  'Schema (all fields optional except title; omit anything not established or reliably known):',
+  '{ "title": string, "subtitle": string, "lang": ISO-639-1 code of the conversation language,',
+  '  "lat": number, "lon": number,   // destination center, decimal degrees',
+  '  "flights": [{"date": string, "from": string, "to": string, "note": string}],',
+  '  "hotel": {"name": string, "note": string, "lat": number, "lon": number},',
+  '  "reservations": [{"what": string, "when": string, "code": string, "note": string}],',
+  '  "days": [{"date": string, "title": string, "color": "#rrggbb",',
+  '            "items": [{"time": string, "what": string, "lat": number, "lon": number, "note": string, "paid": boolean}],',
+  '            "notes": string}],',
+  '  "gems": [{"what": string, "why": string, "price": string}],',
+  '  "planB": [string], "offbeat": [string],',
+  '  "practical": [{"topic": string, "text": string}] }',
+  'Rules: days in chronological order; write every text field in the conversation language;',
+  'approximate coordinates are fine for well-known places; never invent bookings, prices or schedules — only include what the conversation established or what is reliably known.'
+].join('\n');
 
 function tf(key, n) {
   return t(key).split('{n}').join(n);
@@ -655,6 +771,10 @@ function cacheDOM() {
   DOM.input = document.getElementById('input');
   DOM.send = document.getElementById('send');
   DOM.webBtn = document.getElementById('web-btn');
+  DOM.travelBtn = document.getElementById('travel-btn');
+  DOM.travelBar = document.getElementById('travel-bar');
+  DOM.travelBarLabel = document.getElementById('travel-bar-label');
+  DOM.travelGenBtn = document.getElementById('travel-gen-btn');
   DOM.metricsBar = document.getElementById('metrics-bar');
   DOM.mModel = document.getElementById('m-model');
   DOM.mTps = document.getElementById('m-tps');
@@ -695,6 +815,7 @@ function applyLang() {
   if (DOM.input) DOM.input.placeholder = t('input.placeholder');
   if (DOM.send) DOM.send.textContent = isStreaming ? t('stop') : t('send');
   updateWebBtn();
+  updateTravelBtn();
   if (DOM.toggleSidebar) DOM.toggleSidebar.title = t('toggle.sidebar');
   if (DOM.toggleSidebar) DOM.toggleSidebar.setAttribute('aria-label', t('toggle.sidebar'));
   if (DOM.themeToggle) DOM.themeToggle.title = t('toggle.theme');
@@ -882,6 +1003,22 @@ function updateWebBtn() {
   btn.title = !webSearchAvailable
     ? t('web.search.disabled')
     : (on ? t('web.search.on') : t('web.search.off'));
+}
+
+/// Travel-mode toggle: button state + the generate bar above the input.
+function updateTravelBtn() {
+  const conv = conversations[currentConvId];
+  const on = !!(conv && conv.travelMode);
+  if (DOM.travelBtn) {
+    DOM.travelBtn.classList.toggle('active', on);
+    DOM.travelBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    DOM.travelBtn.title = on ? t('toggle.travel.on') : t('toggle.travel');
+  }
+  if (DOM.travelBar) DOM.travelBar.hidden = !on;
+  if (DOM.travelBarLabel) DOM.travelBarLabel.textContent = '\u2708\uFE0F ' + t('travel.bar.label');
+  if (DOM.travelGenBtn && !tripGenerating) {
+    DOM.travelGenBtn.textContent = '\uD83D\uDDFA\uFE0F ' + t('travel.generate');
+  }
 }
 
 function promptForKey() {
@@ -1626,7 +1763,8 @@ function createConversation(force) {
     lastUsed: Date.now(),
     totalTokens: 0,
     totalTime: 0,
-    webSearch: false
+    webSearch: false,
+    travelMode: false
   };
   saveConversations();
   switchConversation(id);
@@ -1649,6 +1787,7 @@ function switchConversation(id) {
   renderMessages();
   updateTotals();
   updateWebBtn();
+  updateTravelBtn();
   if (window.matchMedia('(max-width: 768px)').matches) setSidebarVisible(false);
 }
 
@@ -1904,6 +2043,28 @@ function buildMsgEl(msg, msgIndex) {
       }
     }
     decorateCodeBlocks(body);
+    if (msg.trip) {
+      const card = document.createElement('div');
+      card.className = 'trip-card';
+      const cardLabel = document.createElement('span');
+      cardLabel.className = 'trip-card-label';
+      cardLabel.textContent = '\uD83D\uDDFA\uFE0F ' + (msg.trip.title || t('travel.card'));
+      const btns = document.createElement('span');
+      btns.className = 'trip-card-actions';
+      const viewBtn = document.createElement('button');
+      viewBtn.className = 'msg-action-btn';
+      viewBtn.textContent = '\uD83D\uDC41\uFE0F ' + t('travel.view');
+      viewBtn.addEventListener('click', () => viewTripPage(msg.trip));
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'msg-action-btn';
+      dlBtn.textContent = '\u2B07\uFE0F ' + t('travel.download');
+      dlBtn.addEventListener('click', () => downloadTripPage(msg.trip));
+      btns.appendChild(viewBtn);
+      btns.appendChild(dlBtn);
+      card.appendChild(cardLabel);
+      card.appendChild(btns);
+      body.appendChild(card);
+    }
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
     const copyBtn = document.createElement('button');
@@ -2239,6 +2400,233 @@ function setSendMode(streaming) {
   }
 }
 
+/// Conversation messages → API messages (errors dropped, attachments expanded).
+function toApiMsgs() {
+  return getConvMessages().filter(m => !m.error).map(m => {
+    if (m.role === 'user' && m.attachments && m.attachments.length > 0) {
+      const parts = [];
+      if (m.content) parts.push({ type: 'text', text: m.content });
+      for (const att of m.attachments) {
+        if (att.type.startsWith('image/')) {
+          parts.push({ type: 'image_url', image_url: { url: att.data } });
+        } else {
+          parts.push({ type: 'text', text: 'File: ' + att.name + '\n```\n' + att.data + '\n```' });
+        }
+      }
+      return { role: m.role, content: parts };
+    }
+    return { role: m.role, content: m.content };
+  });
+}
+
+// ---- Travel mode: trip-page generation ----
+
+/// Hidden non-streaming request: the model turns the conversation into a
+/// [TRIP_DATA]{json}[/TRIP_DATA] block. The JSON is validated server-side
+/// when the page is rendered; here we only parse and store it.
+async function generateTripPage() {
+  if (tripGenerating) return;
+  const conv = conversations[currentConvId];
+  if (!conv) return;
+  tripGenerating = true;
+  const btn = DOM.travelGenBtn;
+  if (btn) { btn.disabled = true; btn.textContent = t('travel.generating'); }
+  try {
+    const msgs = toApiMsgs();
+    if (conv.travelMode) msgs.unshift({ role: 'system', content: TRAVEL_PERSONA });
+    msgs.push({ role: 'user', content: TRIP_GEN_INSTRUCTION });
+    const resp = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ model: modelName || 'local-model', messages: msgs, stream: false })
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    const text = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+    const m = text.match(/\[TRIP_DATA\]\s*([\s\S]*?)\s*\[\/TRIP_DATA\]/);
+    let trip = null;
+    if (m) {
+      // Models sometimes wrap the JSON in code fences despite instructions.
+      const jsonText = m[1].trim().replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '');
+      try { trip = JSON.parse(jsonText); } catch (e) { trip = null; }
+    }
+    if (trip && trip.title) {
+      conv.messages.push({ role: 'assistant', content: tripMarkdown(trip), trip: trip, ts: Date.now() });
+    } else if (text.trim()) {
+      // No usable marker: show what the model said (it may explain why).
+      conv.messages.push({ role: 'assistant', content: text, ts: Date.now() });
+    } else {
+      conv.messages.push({ role: 'assistant', content: t('travel.error'), ts: Date.now(), error: true });
+    }
+    saveConversations();
+    appendMessages();
+    scrollToBottom(DOM.messages);
+  } catch (e) {
+    conv.messages.push({ role: 'assistant', content: t('travel.error') + ' — ' + e.message, ts: Date.now(), error: true });
+    saveConversations();
+    appendMessages();
+  } finally {
+    tripGenerating = false;
+    if (btn) { btn.disabled = false; }
+    updateTravelBtn();
+  }
+}
+
+/// Markdown summary of a trip JSON — displayed in the chat and kept in
+/// history so later turns retain the trip context.
+function tripMarkdown(trip) {
+  const L = [];
+  L.push('# ' + (trip.title || ''));
+  if (trip.subtitle) L.push('*' + trip.subtitle + '*');
+  L.push('');
+  const list = (title, items) => {
+    if (!items || !items.length) return;
+    L.push('## ' + title);
+    for (const s of items) if (s) L.push('- ' + s);
+    L.push('');
+  };
+  if (trip.flights && trip.flights.length) {
+    L.push('## ' + t('trip.flights'));
+    for (const f of trip.flights) {
+      const route = (f.from || f.to) ? ' ' + (f.from || '?') + ' \u2192 ' + (f.to || '?') : '';
+      L.push('- **' + (f.date || '') + '**' + route + (f.note ? ' — ' + f.note : ''));
+    }
+    L.push('');
+  }
+  if (trip.hotel && (trip.hotel.name || trip.hotel.note)) {
+    L.push('## ' + t('trip.hotel'));
+    L.push((trip.hotel.name ? '**' + trip.hotel.name + '**' : '') +
+           (trip.hotel.note ? (trip.hotel.name ? ' — ' : '') + trip.hotel.note : ''));
+    L.push('');
+  }
+  if (trip.days && trip.days.length) {
+    trip.days.forEach((d, i) => {
+      L.push('## ' + t('trip.day') + ' ' + (i + 1) + (d.date ? ' — ' + d.date : '') + (d.title ? ': ' + d.title : ''));
+      for (const it of (d.items || [])) {
+        if (!it.what) continue;
+        L.push('- ' + (it.time ? '`' + it.time + '` ' : '') + it.what +
+               (it.paid ? ' \uD83D\uDCB6' : '') + (it.note ? ' — ' + it.note : ''));
+      }
+      if (d.notes) { L.push(''); L.push('> ' + d.notes); }
+      L.push('');
+    });
+  }
+  if (trip.reservations && trip.reservations.length) {
+    L.push('## ' + t('trip.reservations'));
+    for (const r of trip.reservations) {
+      L.push('- **' + (r.what || '') + '**' + (r.when ? ' — ' + r.when : '') + (r.code ? ' `' + r.code + '`' : '') + (r.note ? ' — ' + r.note : ''));
+    }
+    L.push('');
+  }
+  list(t('trip.gems'), (trip.gems || []).map(g => '**' + (g.what || '') + '**' + (g.why ? ' — ' + g.why : '') + (g.price ? ' *' + g.price + '*' : '')));
+  list(t('trip.planb'), trip.planB || []);
+  list(t('trip.offbeat'), trip.offbeat || []);
+  if (trip.practical && trip.practical.length) {
+    L.push('## ' + t('trip.practical'));
+    for (const p of trip.practical) {
+      if (!p.text) continue;
+      L.push('- ' + (p.topic ? '**' + p.topic + '**: ' : '') + p.text);
+    }
+    L.push('');
+  }
+  return L.join('\n');
+}
+
+/// POST the trip JSON to the renderer, get the standalone HTML back as a Blob.
+async function fetchTripBlob(trip) {
+  const resp = await fetch('/api/travel/render', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(trip)
+  });
+  if (!resp.ok) {
+    const detail = (await resp.text()).slice(0, 200);
+    throw new Error('HTTP ' + resp.status + (detail ? ': ' + detail : ''));
+  }
+  return resp.blob();
+}
+
+function tripFileSlug(trip) {
+  return String(trip.title || 'trip').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'trip';
+}
+
+function triggerDownload(url, trip) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'trip-' + tripFileSlug(trip) + '.html';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/// Render the trip page server-side and download it as a standalone HTML file.
+async function downloadTripPage(trip) {
+  try {
+    const blob = await fetchTripBlob(trip);
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, trip);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (e) {
+    alert(t('travel.error') + ' — ' + e.message);
+  }
+}
+
+// ---- In-chat preview of the rendered page ----
+let tripModal = null;    // overlay element while open
+let tripModalUrl = null; // blob URL shown in the iframe
+
+function tripModalKey(e) { if (e.key === 'Escape') closeTripModal(); }
+
+function closeTripModal() {
+  if (!tripModal) return;
+  tripModal.remove();
+  tripModal = null;
+  document.removeEventListener('keydown', tripModalKey);
+  if (tripModalUrl) { URL.revokeObjectURL(tripModalUrl); tripModalUrl = null; }
+}
+
+/// Display the rendered page in a fullscreen modal (iframe on a blob URL).
+async function viewTripPage(trip) {
+  try {
+    const blob = await fetchTripBlob(trip);
+    closeTripModal();
+    tripModalUrl = URL.createObjectURL(blob);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'trip-modal';
+    const bar = document.createElement('div');
+    bar.className = 'trip-modal-bar';
+    const title = document.createElement('span');
+    title.className = 'trip-modal-title';
+    title.textContent = '\uD83D\uDDFA\uFE0F ' + (trip.title || t('travel.card'));
+    const btns = document.createElement('span');
+    btns.className = 'trip-modal-btns';
+    const mk = (label, fn) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    btns.appendChild(mk('\u2197\uFE0F ' + t('travel.newtab'), () => window.open(tripModalUrl, '_blank')));
+    btns.appendChild(mk('\u2B07\uFE0F ' + t('travel.download'), () => triggerDownload(tripModalUrl, trip)));
+    btns.appendChild(mk('\u2715 ' + t('travel.close'), closeTripModal));
+    bar.appendChild(title);
+    bar.appendChild(btns);
+    const iframe = document.createElement('iframe');
+    iframe.className = 'trip-modal-frame';
+    iframe.src = tripModalUrl;
+    iframe.title = trip.title || t('travel.card');
+    overlay.appendChild(bar);
+    overlay.appendChild(iframe);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeTripModal(); });
+    document.body.appendChild(overlay);
+    tripModal = overlay;
+    document.addEventListener('keydown', tripModalKey);
+  } catch (e) {
+    alert(t('travel.error') + ' — ' + e.message);
+  }
+}
+
 async function streamAssistantReply() {
   const conv = conversations[currentConvId];
   if (!conv) return;
@@ -2255,21 +2643,8 @@ async function streamAssistantReply() {
   streamFullText = '';
   streamFullReasoning = '';
 
-  const apiMsgs = getConvMessages().filter(m => !m.error).map(m => {
-    if (m.role === 'user' && m.attachments && m.attachments.length > 0) {
-      const parts = [];
-      if (m.content) parts.push({ type: 'text', text: m.content });
-      for (const att of m.attachments) {
-        if (att.type.startsWith('image/')) {
-          parts.push({ type: 'image_url', image_url: { url: att.data } });
-        } else {
-          parts.push({ type: 'text', text: 'File: ' + att.name + '\n```\n' + att.data + '\n```' });
-        }
-      }
-      return { role: m.role, content: parts };
-    }
-    return { role: m.role, content: m.content };
-  });
+  let apiMsgs = toApiMsgs();
+  if (conv.travelMode) apiMsgs.unshift({ role: 'system', content: TRAVEL_PERSONA });
   const body = {
     model: modelName || 'local-model',
     messages: apiMsgs,
@@ -2785,6 +3160,22 @@ document.addEventListener('DOMContentLoaded', () => {
     saveConversations();
     updateWebBtn();
   });
+  if (DOM.travelBtn) DOM.travelBtn.addEventListener('click', () => {
+    const conv = conversations[currentConvId];
+    if (!conv) return;
+    conv.travelMode = !conv.travelMode;
+    // Travel planning relies on web search (flights, hotels, opening hours):
+    // enable the search toggle automatically when travel mode turns on.
+    // Server gating applies — the globe stays grayed out when search is
+    // disabled server-side. Turning travel off leaves search untouched.
+    if (conv.travelMode && webSearchAvailable && !conv.webSearch) {
+      conv.webSearch = true;
+      updateWebBtn();
+    }
+    saveConversations();
+    updateTravelBtn();
+  });
+  if (DOM.travelGenBtn) DOM.travelGenBtn.addEventListener('click', () => generateTripPage());
   DOM.input.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     // IME composition (CJK input) must keep its Enter.

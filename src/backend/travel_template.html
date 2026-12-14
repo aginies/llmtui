@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<!--
+  Travel page template (llm-manager travel mode).
+  Placeholders TITLE, SUBTITLE_BLOCK, LANG_ATTR, NAV_BLOCK, WEATHER_LABEL,
+  CONTENT and MAP_JSON are filled by backend/travel.rs (double-brace syntax).
+  Neutral design, light/dark via prefers-color-scheme. Map (Leaflet) and
+  weather (Open-Meteo) widgets only activate when the trip has coordinates.
+-->
+<html lang="{{LANG_ATTR}}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<title>{{TITLE}}</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin="anonymous">
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --fg: #1d2733; --muted: #61708a;
+    --accent: #3554d1; --accent-soft: #e8edfb; --border: #e3e8ef;
+    --note: #8a6d1a;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 6px 20px rgba(15, 23, 42, .06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e131d; --card: #161d2b; --fg: #e7ecf4; --muted: #93a1b8;
+      --accent: #8aa2ff; --accent-soft: #1c2740; --border: #232d40;
+      --note: #d8b95f;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.6;
+  }
+  /* ---- Hero ---- */
+  header {
+    background: linear-gradient(140deg, #16213e 0%, #1b2a52 55%, #27408b 100%);
+    color: #f5f7ff; text-align: center; padding: 64px 20px 56px;
+  }
+  header h1 { margin: 0; font-size: clamp(2.1rem, 5.5vw, 3rem); font-weight: 700; letter-spacing: .01em; }
+  header .subtitle { margin: 10px auto 0; max-width: 640px; color: #c3cdec; font-size: 1.05rem; }
+  /* ---- Sticky section nav ---- */
+  nav {
+    position: sticky; top: 0; z-index: 900;
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px;
+    scrollbar-width: none;
+  }
+  nav::-webkit-scrollbar { display: none; }
+  nav a {
+    flex: 0 0 auto; text-decoration: none; font-size: .85rem;
+    color: var(--muted); background: var(--card);
+    border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px;
+    transition: color .12s, border-color .12s;
+  }
+  nav a:hover { color: var(--accent); border-color: var(--accent); }
+  main { max-width: 880px; margin: 0 auto; padding: 26px 16px 40px; }
+  section.card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 22px 24px; margin-bottom: 18px; box-shadow: var(--shadow);
+    scroll-margin-top: 64px;
+  }
+  .card h2 {
+    margin: 0 0 14px; font-size: 1.18rem; line-height: 1.3;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .card h2::before {
+    content: ""; flex: 0 0 auto; width: 4px; height: 1.15em;
+    border-radius: 2px; background: var(--accent);
+  }
+  .card ul { margin: 0; padding-left: 20px; }
+  .card li { margin-bottom: 7px; }
+  .note { color: var(--muted); font-size: .92em; font-style: italic; }
+  .paid, .code {
+    display: inline-block; font-size: .76rem; font-weight: 600;
+    background: var(--paid-bg, var(--accent-soft)); color: var(--accent);
+    border-radius: 999px; padding: 1px 9px; vertical-align: middle;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .maplink { text-decoration: none; opacity: .7; }
+  .maplink:hover { opacity: 1; }
+  /* ---- Simple row lists (flights, reservations) ---- */
+  .rows { list-style: none; padding: 0; margin: 0; }
+  .rows li {
+    display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline;
+    padding: 9px 0; border-top: 1px solid var(--border); margin: 0;
+  }
+  .rows li:first-child { border-top: none; padding-top: 2px; }
+  /* ---- Gems grid ---- */
+  .gems ul {
+    list-style: none; padding: 0; margin: 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 10px;
+  }
+  .gems li {
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    margin: 0; background: color-mix(in srgb, var(--accent-soft) 35%, var(--card));
+  }
+  /* ---- Day timeline ---- */
+  .day {
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--day-color, var(--accent));
+    border-radius: 12px; padding: 14px 16px; margin-bottom: 12px;
+  }
+  .day h3 { margin: 0 0 8px; font-size: 1.02rem; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .day .day-date { color: var(--muted); font-size: .85em; font-weight: 500; }
+  .items { list-style: none; padding: 0; margin: 0; }
+  .items li { display: flex; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--border); margin: 0; }
+  .items li:first-child { border-top: none; }
+  .time {
+    flex: 0 0 56px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .84rem; color: var(--muted); padding-top: 2px;
+  }
+  .what { flex: 1; min-width: 0; }
+  .day-notes {
+    margin: 10px 0 0; padding: 8px 12px; border-radius: 8px;
+    background: color-mix(in srgb, var(--accent-soft) 45%, var(--card));
+    color: var(--muted); font-size: .92rem;
+  }
+  /* ---- Map & weather ---- */
+  .map-wrap { position: relative; z-index: 0; }
+  #trip-map { height: 400px; border-radius: 12px; }
+  #trip-weather { display: flex; gap: 22px; flex-wrap: wrap; align-items: center; }
+  #trip-weather .w-main { font-size: 2rem; font-weight: 700; }
+  #trip-weather .w-sub { color: var(--muted); font-size: .95rem; }
+  footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 4px 16px 30px; }
+  @media (max-width: 560px) {
+    header { padding: 44px 16px 40px; }
+    section.card { padding: 16px 14px; }
+    #trip-map { height: 300px; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    nav, .map-wrap, #trip-weather { display: none; }
+    header { background: none; color: #000; padding: 12px 0; }
+    header .subtitle { color: #444; }
+    section.card { border: none; box-shadow: none; padding: 8px 0; margin-bottom: 10px; break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{TITLE}}</h1>
+  {{SUBTITLE_BLOCK}}
+</header>
+{{NAV_BLOCK}}
+<main>
+  <section class="card" id="weather-card" hidden>
+    <h2>{{WEATHER_LABEL}}</h2>
+    <div id="trip-weather"></div>
+  </section>
+  {{CONTENT}}
+</main>
+<footer>llm-manager · travel mode</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous"></script>
+<script>
+(function () {
+  var TRIP_MAP = {{MAP_JSON}};
+  if (!TRIP_MAP) return;
+
+  // --- Map ---
+  if (window.L && document.getElementById('trip-map')) {
+    var map = L.map('trip-map').setView(TRIP_MAP.center, 13);
+    // NOTE: tile.openstreetmap.org enforces the OSMF tile usage policy (a valid
+    // Referer is required since 2026); pages opened from file:// or inside a
+    // blob: iframe cannot send one and get blocked ("app is not following the
+    // usage policy"). CARTO basemaps serve OSM-derived tiles with no Referer
+    // requirement — attribution stays: © OpenStreetMap contributors, © CARTO.
+    L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    }).addTo(map);
+    function escHtml(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    var dayWord = TRIP_MAP.dayWord || 'Day';
+    var bounds = [];
+    (TRIP_MAP.points || []).forEach(function (p) {
+      if (typeof p.lat !== 'number' || typeof p.lon !== 'number') return;
+      var color = p.kind === 'hotel' ? '#dc2626' : (p.color || '#2563eb');
+      L.circleMarker([p.lat, p.lon], {
+        radius: p.kind === 'hotel' ? 9 : 6, color: color, fill: true, fillOpacity: 0.85
+      }).addTo(map).bindPopup(
+        (p.day ? escHtml(dayWord) + ' ' + escHtml(p.day) + ' — ' : '') + escHtml(p.label) +
+        ' <a href="https://www.google.com/maps/search/?api=1&query=' + p.lat + ',' + p.lon +
+        '" target="_blank" rel="noopener">🗺</a>'
+      );
+      bounds.push([p.lat, p.lon]);
+    });
+    bounds.push(TRIP_MAP.center);
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
+  }
+
+  // --- Weather (Open-Meteo, no API key) ---
+  var el = document.getElementById('trip-weather');
+  var card = document.getElementById('weather-card');
+  if (!el || !card) return;
+  var CODES = {
+    0: '\u2600\ufe0f', 1: '\ud83c\udf24\ufe0f', 2: '\u26c5', 3: '\u2601\ufe0f',
+    45: '\ud83c\udf2b\ufe0f', 48: '\ud83c\udf2b\ufe0f',
+    51: '\ud83c\udf26\ufe0f', 53: '\ud83c\udf26\ufe0f', 55: '\ud83c\udf26\ufe0f',
+    61: '\ud83c\udf27\ufe0f', 63: '\ud83c\udf27\ufe0f', 65: '\ud83c\udf27\ufe0f',
+    71: '\u2744\ufe0f', 73: '\u2744\ufe0f', 75: '\u2744\ufe0f',
+    80: '\ud83c\udf26\ufe0f', 81: '\ud83c\udf27\ufe0f', 82: '\u26c8\ufe0f',
+    95: '\u26c8\ufe0f', 96: '\u26c8\ufe0f', 99: '\u26c8\ufe0f'
+  };
+  var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + TRIP_MAP.center[0] +
+    '&longitude=' + TRIP_MAP.center[1] +
+    '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=3&timezone=auto';
+  fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d || !d.current) return;
+    var t = Math.round(d.current.temperature_2m);
+    var icon = CODES[d.current.weather_code] || '';
+    var html = '<div class="w-main">' + icon + ' ' + t + '\u00b0C</div>';
+    if (d.daily && d.daily.temperature_2m_min) {
+      var mn = Math.round(d.daily.temperature_2m_min[0]);
+      var mx = Math.round(d.daily.temperature_2m_max[0]);
+      html += '<div class="w-sub">' + mn + '\u00b0 / ' + mx + '\u00b0</div>';
+    }
+    el.innerHTML = html;
+    card.hidden = false;
+  }).catch(function () { /* weather is a bonus: fail silently */ });
+})();
+</script>
+</body>
+</html>
