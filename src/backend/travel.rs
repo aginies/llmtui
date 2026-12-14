@@ -582,6 +582,9 @@ pub fn render_trip_html(trip: &TripData) -> Result<String> {
         && !free.trim().is_empty()
     {
         // Escape hatch: inserted verbatim (the page belongs to the user).
+        // HARDENING NOTE: this is raw HTML — if pages are ever shared, a
+        // malicious model output could inject <script> tags here. Consider
+        // esc()ing it or adding a CSP <meta> tag to the template.
         content.push_str(&format!("<section class=\"card\">{free}</section>"));
     }
 
@@ -628,8 +631,8 @@ pub fn trip_slug(title: &str) -> String {
     while slug.ends_with('-') {
         slug.pop();
     }
-    if slug.is_empty() {
-        slug.push_str("trip");
+    if slug.is_empty() || slug.len() < 3 {
+        slug = "trip".into();
     }
     if slug.len() > 48 {
         slug.truncate(48);
@@ -752,7 +755,7 @@ mod tests {
     fn slug_generation() {
         assert_eq!(trip_slug("Rome 2026!"), "rome-2026");
         assert_eq!(trip_slug("  !!  "), "trip");
-        assert_eq!(trip_slug("Été"), "t"); // non-ASCII stripped → fallback path
+        assert_eq!(trip_slug("Été"), "trip"); // non-ASCII stripped → fallback
     }
 
     #[test]
