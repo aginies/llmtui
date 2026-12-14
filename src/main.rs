@@ -53,9 +53,10 @@ enum Cli {
     /// Serve a model using llama-server with all config.yaml settings
     #[command(name = "serve", about = "Serve a model with llama-server")]
     Serve {
-        /// Path to the model file (.gguf)
+        /// Path to the model file (.gguf). When omitted, an interactive picker
+        /// lists the models found in the configured models directories.
         #[arg(short, long)]
-        model: String,
+        model: Option<String>,
 
         /// Apply a settings profile (e.g. qwen, llama, mistral)
         #[arg(short, long)]

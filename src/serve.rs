@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitStatus;
@@ -51,9 +51,88 @@ fn auto_detect_model_config(model_path: &std::path::Path, config: &Config) -> Op
     }
 }
 
+/// Parse a line of user input from the model picker into a 1-based index.
+///
+/// Empty input selects the default (first model). Non-numeric input or a
+/// number outside `1..=count` is rejected (`None`) so the caller can
+/// re-prompt.
+fn parse_picker_input(input: &str, count: usize) -> Option<usize> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Some(1);
+    }
+    let n: usize = trimmed.parse().ok()?;
+    (1..=count).contains(&n).then_some(n)
+}
+
+/// Interactive "easy mode" model selection for serve mode.
+///
+/// Discovers models in the configured models directories with the same rules
+/// as the TUI (recursive `.gguf` scan, projector files excluded). A single
+/// model is served directly; otherwise the user picks one by number. The
+/// selected model's settings are then loaded by `serve_model` as usual.
+fn pick_model_interactively(config: &Config) -> Result<PathBuf> {
+    let models = crate::tui::app::App::discover_models(&config.models_dirs, &[], &[]);
+
+    if models.is_empty() {
+        let dirs = config
+            .models_dirs
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(crate::t_fmt!("serve.pick.none", dirs));
+    }
+
+    if models.len() == 1 {
+        let model = &models[0];
+        println!(
+            "{}",
+            crate::t_fmt!("serve.pick.single", model.display_name.clone())
+        );
+        return Ok(model.path.clone());
+    }
+
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!(crate::t!("serve.pick.no_terminal"));
+    }
+
+    println!("{}", crate::t!("serve.pick.title"));
+    for (i, model) in models.iter().enumerate() {
+        println!(
+            "  [{}] {} ({})",
+            i + 1,
+            model.display_name,
+            crate::tui::format_size(model.file_size)
+        );
+    }
+
+    let count = models.len();
+    loop {
+        print!("{}", crate::t_fmt!("serve.pick.prompt", count.to_string()));
+        let _ = std::io::stdout().flush();
+
+        let mut input = String::new();
+        // A blocking read is fine here: the picker runs before llama-server
+        // starts and no other task needs the runtime thread meanwhile.
+        match std::io::stdin().read_line(&mut input) {
+            Ok(0) => anyhow::bail!(crate::t!("serve.pick.eof")),
+            Ok(_) => {}
+            Err(e) => anyhow::bail!("Failed to read model selection: {}", e),
+        }
+
+        if let Some(idx) = parse_picker_input(&input, count) {
+            return Ok(models[idx - 1].path.clone());
+        }
+        println!("{}", crate::t_fmt!("serve.pick.invalid", count.to_string()));
+    }
+}
+
 #[derive(Default)]
 pub struct ServeOptions {
-    pub model_path: String,
+    /// Path to the model GGUF. `None` triggers the interactive model picker
+    /// ("easy mode"): the model is chosen from the configured models dirs.
+    pub model_path: Option<String>,
     pub profile_name: Option<String>,
     pub config_path: Option<String>,
     pub model_config_path: Option<String>,
@@ -212,8 +291,14 @@ pub async fn serve_model(opts: ServeOptions) -> Result<()> {
         None => Config::load().map_err(|e| anyhow::anyhow!("Failed to load config: {}", e))?,
     };
 
-    // Resolve model path
-    let model_path = PathBuf::from(&opts.model_path);
+    // Serve-mode UI strings follow the configured language (same as the TUI).
+    crate::tui::i18n::set_language(&config.language);
+
+    // Resolve model path: explicit --model value, or the interactive picker
+    let model_path = match opts.model_path.as_deref() {
+        Some(p) => PathBuf::from(p),
+        None => pick_model_interactively(&config)?,
+    };
 
     // Check for broken symlinks first
     if let Ok(metadata) = model_path.symlink_metadata()
@@ -856,5 +941,36 @@ fn failed_exit_status() -> ExitStatus {
             .arg("exit 1")
             .status()
             .expect("sh not found")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_empty_input_selects_default() {
+        assert_eq!(parse_picker_input("", 3), Some(1));
+        assert_eq!(parse_picker_input("   ", 3), Some(1));
+        assert_eq!(parse_picker_input("\n", 3), Some(1));
+    }
+
+    #[test]
+    fn picker_valid_numbers() {
+        assert_eq!(parse_picker_input("1", 3), Some(1));
+        assert_eq!(parse_picker_input("2", 3), Some(2));
+        assert_eq!(parse_picker_input("3", 3), Some(3));
+        assert_eq!(parse_picker_input(" 2\n", 3), Some(2));
+        assert_eq!(parse_picker_input("01", 3), Some(1));
+    }
+
+    #[test]
+    fn picker_rejects_invalid() {
+        assert_eq!(parse_picker_input("0", 3), None);
+        assert_eq!(parse_picker_input("4", 3), None);
+        assert_eq!(parse_picker_input("999", 3), None);
+        assert_eq!(parse_picker_input("abc", 3), None);
+        assert_eq!(parse_picker_input("-1", 3), None);
+        assert_eq!(parse_picker_input("1.5", 3), None);
     }
 }

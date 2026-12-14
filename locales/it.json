@@ -920,5 +920,12 @@
   "dialog.ctx_proposal.note.balanced_quality_perf": "Bilanciato qualità/prest.",
   "dialog.ctx_proposal.note.balanced_ctx_perf": "Bilanciato CTX/prest.",
   "dialog.ctx_proposal.note.balanced": "Bilanciato",
-  "dialog.ctx_proposal.cache_off": "disattivato"
+  "dialog.ctx_proposal.cache_off": "disattivato",
+  "serve.pick.title": "Modelli disponibili:",
+  "serve.pick.prompt": "Seleziona il modello [1-{}] (Invio = 1): ",
+  "serve.pick.invalid": "Selezione non valida. Inserisci un numero tra 1 e {}.",
+  "serve.pick.none": "Nessun modello trovato nelle directory di modelli configurate: {}",
+  "serve.pick.single": "Un solo modello disponibile, avvio del server: {}",
+  "serve.pick.no_terminal": "La selezione interattiva richiede un terminale. Usa --model per specificare un modello.",
+  "serve.pick.eof": "Nessun modello selezionato (input chiuso)."
 }

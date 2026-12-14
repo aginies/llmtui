@@ -60,6 +60,19 @@ With authentication:
 
 In serve mode, `--api-key` sets the key for **both** the API proxy and the WebSocket dashboard (if enabled).
 
+### Easy Mode (Interactive Model Picker)
+
+Omit `--model` to let llm-manager pick a model for you:
+
+```bash
+./build.sh serve --api-port 49222
+```
+
+- With exactly one model in the configured models directories, it is served directly.
+- With several models, a numbered list is shown; enter a number to select one (Enter selects the first, invalid input re-prompts).
+
+The selected model's settings are loaded automatically, exactly as with `--model` (per-model overrides from `config.yaml` plus `~/.config/llm-manager/models/<key>.yaml`). The picker needs an interactive terminal; in scripts or systemd units keep passing `--model`.
+
 ## API Endpoints
 
 The proxy handles these endpoints explicitly:

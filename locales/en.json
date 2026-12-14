@@ -920,5 +920,12 @@
   "dialog.ctx_proposal.note.balanced_quality_perf": "Balanced quality/perf",
   "dialog.ctx_proposal.note.balanced_ctx_perf": "Balanced CTX/perf",
   "dialog.ctx_proposal.note.balanced": "Balanced",
-  "dialog.ctx_proposal.cache_off": "off"
+  "dialog.ctx_proposal.cache_off": "off",
+  "serve.pick.title": "Available models:",
+  "serve.pick.prompt": "Select model [1-{}] (Enter = 1): ",
+  "serve.pick.invalid": "Invalid selection. Enter a number between 1 and {}.",
+  "serve.pick.none": "No models found in the configured models directories: {}",
+  "serve.pick.single": "Only one model available, serving it: {}",
+  "serve.pick.no_terminal": "Interactive model selection requires a terminal. Use --model to specify a model.",
+  "serve.pick.eof": "No model selected (input closed)."
 }

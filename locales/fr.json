@@ -920,5 +920,12 @@
   "dialog.ctx_proposal.note.balanced_quality_perf": "Équilibre qualité/perfs",
   "dialog.ctx_proposal.note.balanced_ctx_perf": "Équilibre CTX/perfs",
   "dialog.ctx_proposal.note.balanced": "Équilibré",
-  "dialog.ctx_proposal.cache_off": "désactivé"
+  "dialog.ctx_proposal.cache_off": "désactivé",
+  "serve.pick.title": "Modèles disponibles :",
+  "serve.pick.prompt": "Sélectionnez un modèle [1-{}] (Entrée = 1) : ",
+  "serve.pick.invalid": "Sélection invalide. Saisissez un nombre entre 1 et {}.",
+  "serve.pick.none": "Aucun modèle trouvé dans les répertoires de modèles configurés : {}",
+  "serve.pick.single": "Un seul modèle disponible, chargement : {}",
+  "serve.pick.no_terminal": "La sélection interactive nécessite un terminal. Utilisez --model pour spécifier un modèle.",
+  "serve.pick.eof": "Aucun modèle sélectionné (entrée fermée)."
 }

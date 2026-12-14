@@ -920,5 +920,12 @@
   "dialog.ctx_proposal.note.balanced_quality_perf": "Ausgewogen Qualität/Tempo",
   "dialog.ctx_proposal.note.balanced_ctx_perf": "Ausgewogen CTX/Tempo",
   "dialog.ctx_proposal.note.balanced": "Ausgewogen",
-  "dialog.ctx_proposal.cache_off": "aus"
+  "dialog.ctx_proposal.cache_off": "aus",
+  "serve.pick.title": "Verfügbare Modelle:",
+  "serve.pick.prompt": "Modell auswählen [1-{}] (Enter = 1): ",
+  "serve.pick.invalid": "Ungültige Auswahl. Bitte eine Zahl zwischen 1 und {} eingeben.",
+  "serve.pick.none": "Keine Modelle in den konfigurierten Modellverzeichnissen gefunden: {}",
+  "serve.pick.single": "Nur ein Modell verfügbar, starte den Server: {}",
+  "serve.pick.no_terminal": "Die interaktive Auswahl erfordert ein Terminal. Verwende --model, um ein Modell anzugeben.",
+  "serve.pick.eof": "Kein Modell ausgewählt (Eingabe geschlossen)."
 }
