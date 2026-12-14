@@ -809,6 +809,7 @@ pub fn render_overlays(f: &mut Frame, app: &mut App) -> bool {
         engine,
         engine_url,
         api_key,
+        memory_enabled,
         selected_field,
         engine_picker_selected,
         editing,
@@ -825,6 +826,7 @@ pub fn render_overlays(f: &mut Frame, app: &mut App) -> bool {
                 engine,
                 engine_url,
                 api_key: api_key.as_deref(),
+                memory_enabled: *memory_enabled,
                 selected_field: *selected_field,
                 engine_picker_selected: *engine_picker_selected,
                 editing: *editing,
@@ -1011,6 +1013,7 @@ struct WebSearchPickerCtx<'a> {
     engine: &'a str,
     engine_url: &'a str,
     api_key: Option<&'a str>,
+    memory_enabled: bool,
     selected_field: i32,
     engine_picker_selected: usize,
     editing: bool,
@@ -1024,6 +1027,7 @@ fn render_web_search_picker(f: &mut Frame, area: Rect, ctx: WebSearchPickerCtx<'
         engine,
         engine_url,
         api_key,
+        memory_enabled,
         selected_field,
         engine_picker_selected,
         editing,
@@ -1145,6 +1149,27 @@ fn render_web_search_picker(f: &mut Frame, area: Rect, ctx: WebSearchPickerCtx<'
         ),
         Span::raw(": "),
         Span::styled(key_val, Style::default().fg(WHITE)),
+    ]));
+    picker_lines.push(Line::from(""));
+    // Cross-session memory toggle (field 3).
+    let mem_marker = if selected_field == 3 { "> " } else { "  " };
+    picker_lines.push(Line::from(vec![
+        Span::styled(mem_marker, Style::default().fg(ACCENT)),
+        Span::styled(
+            crate::t!("dialog.web_search.memory"),
+            Style::default().fg(ACCENT),
+        ),
+        Span::raw(": "),
+        Span::styled(
+            if memory_enabled {
+                crate::t!("dialog.web_search.on")
+            } else {
+                crate::t!("dialog.web_search.off")
+            },
+            Style::default()
+                .fg(if memory_enabled { GREEN } else { DIM_GRAY })
+                .add_modifier(Modifier::BOLD),
+        ),
     ]));
     picker_lines.push(Line::from(""));
     // Render validation status

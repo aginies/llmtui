@@ -2038,6 +2038,7 @@ fn handle_server_settings_key(app: &mut App, key: crossterm::event::KeyEvent) {
                         engine: app.config.default.web_search_engine.clone(),
                         engine_url: app.config.default.web_search_engine_url.clone(),
                         api_key: app.config.default.web_search_api_key.clone(),
+                        memory_enabled: app.config.default.memory_enabled,
                         selected_field: 0,
                         engine_picker_selected: 0,
                         editing: false,

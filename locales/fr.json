@@ -251,6 +251,7 @@
   "dialog.web_search.engine": "Moteur: ",
   "dialog.web_search.engine_url": "URL du Moteur: ",
   "dialog.web_search.api_key": "Clé API: ",
+  "dialog.web_search.memory": "Mémoire inter-sessions: ",
   "dialog.web_search.help": " [↑/↓] Sélectionner  [↵] Activer/Modifier  [c] Vérifier  [⎋] Fermer  ",
   "dialog.web_search.checking": "Vérification...",
   "dialog.web_search.ok": "OK",

@@ -19,7 +19,9 @@ use crate::models::clean_host;
 
 use reqwest::Client;
 
+use crate::backend::memory::{self, AnswerCapture};
 use crate::backend::web_context;
+use crate::backend::web_search;
 
 /// HTTP hop-by-hop headers to strip when proxying.
 const HOP_BY_HOP: &[&str] = &[
@@ -34,6 +36,15 @@ const HOP_BY_HOP: &[&str] = &[
     "host",
     "content-length",
 ];
+
+/// Whether a request header should be forwarded to llama-server.
+/// Drops hop-by-hop headers, the client credential, and `x-web-search`
+/// (a client instruction consumed by the proxy, not a llama-server header).
+fn is_forwarded_header(name: &str) -> bool {
+    !HOP_BY_HOP.contains(&name)
+        && name != "authorization"
+        && name != "x-web-search"
+}
 
 pub struct StatusCache {
     pub models: usize,
@@ -51,6 +62,8 @@ pub struct WebSearchConfig {
     pub engine_url: String,
     pub enabled: bool,
     pub api_key: Option<String>,
+    /// Cross-session memory (question/answer records injected into prompts).
+    pub memory_enabled: bool,
 }
 
 /// Live generation-speed tracker for streamed completions.
@@ -150,7 +163,8 @@ fn has_nonempty_field(json: &str, field: &str) -> bool {
     rest.starts_with('"') && rest.len() >= 2 && rest.as_bytes().get(1) != Some(&b'"')
 }
 
-/// Feed raw SSE bytes into a line buffer and count token deltas.
+/// Feed raw SSE bytes into a line buffer, count token deltas, and feed the
+/// cross-session memory capture (if any).
 ///
 /// SSE lines can be split across TCP chunks, so complete lines are
 /// reassembled from the buffer before counting.
@@ -158,13 +172,23 @@ fn count_stream_tokens(
     line_buf: &mut Vec<u8>,
     chunk: &Bytes,
     tracker: &Arc<Mutex<StreamSpeedTracker>>,
+    capture: &mut Option<AnswerCapture>,
 ) {
     line_buf.extend_from_slice(chunk);
     let mut tokens = 0usize;
     while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
         let line: Vec<u8> = line_buf.drain(..=pos).collect();
-        if is_token_delta_line(&String::from_utf8_lossy(&line)) {
+        let line_str = String::from_utf8_lossy(&line);
+        if is_token_delta_line(&line_str) {
             tokens += 1;
+        }
+        // Memory capture: accumulate answer deltas; the record is written
+        // (once) when the stream completes, then the capture is dropped.
+        if let Some(cap) = capture.as_mut() {
+            cap.feed_sse_line(&line_str);
+            if cap.is_done() {
+                *capture = None;
+            }
         }
     }
     // Safety cap: a malformed stream without newlines must not grow unbounded.
@@ -263,6 +287,129 @@ fn constant_time_not_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Proxy a request to the llama-server backend with SSE streaming support.
 /// Checks Content-Type: if text/event-stream, streams the body; otherwise buffers.
+/// Timeout for the model-driven search evaluation pass (pass 1 of 2). Local
+/// models can be slow on long conversations, so this is generous; on expiry
+/// the request is forwarded untouched (never with a literal confirmation as
+/// the search query).
+const WEB_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Generation cap for the evaluation pass — the expected reply is a single
+/// marker line; the headroom covers reasoning models that think first.
+const WEB_EVAL_MAX_TOKENS: u32 = 512;
+
+/// Push a message to the TUI log (best-effort; survives a poisoned lock).
+fn api_log(state: &ApiState, msg: impl Into<String>) {
+    let cb = state.log_callback.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = cb.as_ref() {
+        c(msg.into());
+    }
+}
+
+/// Whether the model-driven search evaluation pass should run for this
+/// request: the toggle is on (`X-Web-Search: always`), web search is enabled
+/// server-side, the message has usable non-empty text, and it carries no
+/// explicit `$web`/`$furl` token (those are literal user intent and keep the
+/// existing behavior).
+fn eval_gate_applies(ws_enabled: bool, force_web: bool, content: Option<&str>) -> bool {
+    ws_enabled
+        && force_web
+        && content.is_some_and(|c| {
+            !c.trim().is_empty()
+                && !web_search::needs_search(c)
+                && web_search::extract_fetch_urls(c).is_empty()
+        })
+}
+
+/// Pass 1 of the model-driven search evaluation: ask the model — with the
+/// full conversation in context — whether the user's latest message needs a
+/// web search, and if so let it formulate the query itself. This resolves
+/// confirmations like "yes, do it" against the assistant's previous proposal
+/// instead of sending the bare confirmation to the search engine.
+///
+/// Returns `Some(query)` when the model requested a search, `None` for
+/// `[NO_SEARCH]`, unparseable output, or any failure (the request is then
+/// forwarded untouched).
+async fn evaluate_search_need(
+    state: &ApiState,
+    request_json: &serde_json::Value,
+) -> Option<String> {
+    let eval_body = web_context::build_eval_request(request_json, WEB_EVAL_MAX_TOKENS);
+    let url = format!("{}/v1/chat/completions", state.server_url);
+
+    let response = match tokio::time::timeout(
+        WEB_EVAL_TIMEOUT,
+        state.client.post(&url).json(&eval_body).send(),
+    )
+    .await
+    {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            info!("Web search evaluation: request failed: {}", e);
+            api_log(state, format!("Web search evaluation failed: {}", e));
+            return None;
+        }
+        Err(_) => {
+            info!(
+                "Web search evaluation timed out after {}s",
+                WEB_EVAL_TIMEOUT.as_secs()
+            );
+            api_log(state, "Web search evaluation timed out".to_string());
+            return None;
+        }
+    };
+
+    if !response.status().is_success() {
+        let status = response.status();
+        info!("Web search evaluation: llama-server returned {}", status);
+        api_log(
+            state,
+            format!("Web search evaluation: server returned {}", status),
+        );
+        return None;
+    }
+
+    let body: serde_json::Value = match response.json().await {
+        Ok(b) => b,
+        Err(e) => {
+            info!("Web search evaluation: response parse failed: {}", e);
+            api_log(
+                state,
+                format!("Web search evaluation: response parse failed: {}", e),
+            );
+            return None;
+        }
+    };
+
+    let content = body
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("");
+
+    match web_context::parse_eval_response(content) {
+        Some(query) => {
+            info!("Web search evaluation: model requested search for '{}'", query);
+            api_log(
+                state,
+                format!("Web search evaluation: search requested — query: '{}'", query),
+            );
+            Some(query)
+        }
+        None => {
+            let preview: String = content.chars().take(120).collect();
+            info!("Web search evaluation: no search (model output: '{}')", preview);
+            api_log(
+                state,
+                format!("Web search evaluation: no search needed (output: '{}')", preview),
+            );
+            None
+        }
+    }
+}
+
 async fn proxy_streaming(
     State(state): State<ApiState>,
     req: axum::extract::Request,
@@ -322,7 +469,7 @@ async fn proxy_streaming(
             }
         };
 
-        let (ws_enabled, ws_engine, ws_engine_url, ws_api_key) = {
+        let (ws_enabled, ws_engine, ws_engine_url, ws_api_key, ws_memory) = {
             let ws_cfg = state
                 .web_search_config
                 .read()
@@ -332,57 +479,131 @@ async fn proxy_streaming(
                 ws_cfg.engine.clone(),
                 ws_cfg.engine_url.clone(),
                 ws_cfg.api_key.clone().unwrap_or_default(),
+                ws_cfg.memory_enabled,
             )
         };
-        info!(
+        // Client-requested forced search (the chat "search with every message"
+        // toggle). Still gated by ws_enabled inside build_injected_prompt.
+        let force_web = headers
+            .get("x-web-search")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("always"));
+        let enabled_msg = format!(
             "API: web_search_enabled={}, preset='{}', engine='{}'",
             ws_enabled, state.system_prompt_preset_name, ws_engine
         );
-        {
-            let cb = state.log_callback.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(c) = cb.as_ref() {
-                c(format!(
-                    "API: web_search_enabled={}, preset='{}', engine='{}'",
-                    ws_enabled, state.system_prompt_preset_name, ws_engine
-                ));
+        info!("{}", enabled_msg);
+        api_log(&state, enabled_msg);
+
+        // Model-driven evaluation (toggle "search with every message"): the
+        // model itself decides whether the message needs a web search and
+        // formulates the query from the conversation context — so confirmations
+        // like "yes, do it" resolve against the assistant's previous proposal
+        // instead of hitting the engine literally. Explicit `$web`/`$furl`
+        // tokens bypass the evaluation: they are literal user intent.
+        let last_content = web_context::extract_last_message_content(&request_json);
+        let eval_ran = eval_gate_applies(ws_enabled, force_web, last_content.as_deref());
+        let eval_query = if eval_ran {
+            evaluate_search_need(&state, &request_json).await
+        } else {
+            None
+        };
+
+        let result = if eval_ran && eval_query.is_none() {
+            // The model evaluated the message and needs no fresh web info (or
+            // the evaluation failed) — forward the request untouched instead of
+            // searching the literal message text.
+            web_context::InjectedPrompt {
+                content: String::new(),
+                performed: false,
+                sources: Vec::new(),
             }
-        }
+        } else {
+            web_context::build_injected_prompt(
+                &state.system_prompt_preset_name,
+                &request_json,
+                ws_enabled,
+                &ws_engine,
+                &ws_engine_url,
+                &ws_api_key,
+                force_web,
+                eval_query.as_deref(),
+                &state.log_callback,
+            )
+            .await
+        };
 
-        let result = web_context::build_injected_prompt(
-            &state.system_prompt_preset_name,
-            &request_json,
-            ws_enabled,
-            &ws_engine,
-            &ws_engine_url,
-            &ws_api_key,
-            &state.log_callback,
-        )
-        .await;
-
-        info!(
+        let performed_msg = format!(
             "API: web search performed={}, content_len={}",
             result.performed,
             result.content.len()
         );
-        {
-            let cb = state.log_callback.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(c) = cb.as_ref() {
-                c(format!(
-                    "API: web search performed={}, content_len={}",
-                    result.performed,
-                    result.content.len()
-                ));
-            }
-        }
+        info!("{}", performed_msg);
+        api_log(&state, performed_msg);
+        // Index of the last *user* message — the one web/memory context is
+        // injected into. Clients may append assistant messages after the
+        // user's turn, so `messages.last()` is not always the right target
+        // (mirrors extract_last_message_content's backwards scan).
+        let last_user_idx = request_json
+            .get("messages")
+            .and_then(|m| m.as_array())
+            .and_then(|arr| {
+                arr.iter().rposition(|m| {
+                    m.get("role").and_then(|r| r.as_str()) == Some("user")
+                })
+            });
+
+        // Remember the original question for the memory record, before any
+        // injection rewrites the content. When the evaluation pass formulated
+        // a query, prefer it: "booking florence hotels" beats "yes, do it".
+        let memory_question = if ws_memory {
+            eval_query.or_else(|| web_context::extract_last_message_content(&request_json))
+        } else {
+            None
+        };
+
         if result.performed
             && !result.content.is_empty()
             && let Some(obj) = request_json.as_object_mut()
             && let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut())
-            && let Some(last) = messages.last_mut()
+            && let Some(idx) = last_user_idx
+            && let Some(last) = messages.get_mut(idx)
             && let Some(content_val) = last.get_mut("content")
         {
             *content_val = serde_json::Value::String(result.content);
         }
+
+        // Cross-session memory: inject similar past exchanges (if any), then
+        // set up the answer capture for this completion.
+        let memory_capture = if ws_memory {
+            if let Some(question) = memory_question.as_deref()
+                && let Some(block) =
+                    memory::build_memory_block(question, &request_json, memory::global_store())
+                && let Some(obj) = request_json.as_object_mut()
+                && let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut())
+                && let Some(idx) = last_user_idx
+                && let Some(last) = messages.get_mut(idx)
+                && let Some(content_val) = last.get_mut("content")
+            {
+                match content_val {
+                    serde_json::Value::String(s) => {
+                        *content_val = serde_json::Value::String(format!("{}{}", block, s));
+                    }
+                    serde_json::Value::Array(parts) => {
+                        parts.insert(0, serde_json::json!({"type": "text", "text": block}));
+                    }
+                    _ => {}
+                }
+            }
+            Some(AnswerCapture::new(
+                memory::global_store().clone(),
+                memory_question.unwrap_or_default(),
+                result.sources.clone(),
+                result.performed,
+            ))
+        } else {
+            None
+        };
 
         let modified_body = request_json.clone();
 
@@ -409,8 +630,7 @@ async fn proxy_streaming(
 
         let mut filtered = axum::http::HeaderMap::new();
         for (name, value) in headers.iter() {
-            let n = name.as_str();
-            if !HOP_BY_HOP.contains(&n) && n != "authorization" {
+            if is_forwarded_header(name.as_str()) {
                 filtered.insert(name, value.clone());
             }
         }
@@ -421,7 +641,8 @@ async fn proxy_streaming(
             .send()
             .await;
 
-        let response = handle_response(response, &path, state.speed_tracker.clone()).await;
+        let response =
+            handle_response(response, &path, state.speed_tracker.clone(), memory_capture).await;
         return response.into_response();
     }
 
@@ -447,8 +668,7 @@ async fn proxy_streaming(
 
     let mut filtered = axum::http::HeaderMap::new();
     for (name, value) in headers.iter() {
-        let n = name.as_str();
-        if !HOP_BY_HOP.contains(&n) && n != "authorization" {
+        if is_forwarded_header(name.as_str()) {
             filtered.insert(name, value.clone());
         }
     }
@@ -459,7 +679,7 @@ async fn proxy_streaming(
         .send()
         .await;
 
-    let response = handle_response(response, &path, state.speed_tracker.clone()).await;
+    let response = handle_response(response, &path, state.speed_tracker.clone(), None).await;
     response.into_response()
 }
 
@@ -467,6 +687,7 @@ async fn handle_response(
     response: Result<reqwest::Response, reqwest::Error>,
     path: &str,
     speed_tracker: Arc<Mutex<StreamSpeedTracker>>,
+    mut memory_capture: Option<AnswerCapture>,
 ) -> impl IntoResponse {
     match response {
         Ok(resp) => {
@@ -490,7 +711,7 @@ async fn handle_response(
                 let mut line_buf: Vec<u8> = Vec::new();
                 let stream = resp.bytes_stream().map(move |result| {
                     if let (Some(tracker), Ok(bytes)) = (&tracker, &result) {
-                        count_stream_tokens(&mut line_buf, bytes, tracker);
+                        count_stream_tokens(&mut line_buf, bytes, tracker, &mut memory_capture);
                     }
                     result.map_err(std::io::Error::other)
                 });
@@ -512,6 +733,10 @@ async fn handle_response(
                             .into_response();
                     }
                 };
+                // Non-streaming response: capture the answer for memory.
+                if let Some(mut cap) = memory_capture {
+                    cap.feed_json_body(&bytes);
+                }
                 (status, headers, bytes).into_response()
             }
         }
@@ -846,6 +1071,18 @@ async fn status(State(state): State<ApiState>) -> impl IntoResponse {
         })
     });
 
+    let web_search_status = {
+        let ws = state
+            .web_search_config
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        serde_json::json!({
+            "enabled": ws.enabled,
+            "engine": ws.engine,
+            "memory_enabled": ws.memory_enabled,
+        })
+    };
+
     Json(serde_json::json!({
         "status": "running",
         "pid": state.pid,
@@ -856,6 +1093,7 @@ async fn status(State(state): State<ApiState>) -> impl IntoResponse {
         "metrics": metrics_json,
         "ws_port": state.ws_port,
         "ws_auth": state.ws_auth,
+        "web_search": web_search_status,
     }))
 }
 
@@ -1137,6 +1375,43 @@ mod tests {
     }
 
     #[test]
+    fn eval_gate_applies_rules() {
+        // Toggle on + server enabled + plain text → evaluate.
+        assert!(eval_gate_applies(true, true, Some("oui fait le")));
+        // Server disabled → never evaluate.
+        assert!(!eval_gate_applies(false, true, Some("hello")));
+        // Toggle off → never evaluate.
+        assert!(!eval_gate_applies(true, false, Some("hello")));
+        // Explicit $web token → literal behavior, no evaluation.
+        assert!(!eval_gate_applies(true, true, Some("$web latest news")));
+        // Explicit $furl token (own line) → literal behavior, no evaluation.
+        assert!(!eval_gate_applies(
+            true,
+            true,
+            Some("$furl https://example.com")
+        ));
+        // Empty / whitespace / missing content → nothing to evaluate.
+        assert!(!eval_gate_applies(true, true, Some("   ")));
+        assert!(!eval_gate_applies(true, true, Some("")));
+        assert!(!eval_gate_applies(true, true, None));
+    }
+
+    #[test]
+    fn forwarded_header_filter() {
+        // Client instruction and credential are never forwarded.
+        assert!(!is_forwarded_header("x-web-search"));
+        assert!(!is_forwarded_header("authorization"));
+        // Hop-by-hop headers are dropped.
+        assert!(!is_forwarded_header("connection"));
+        assert!(!is_forwarded_header("host"));
+        assert!(!is_forwarded_header("content-length"));
+        // Regular headers pass through.
+        assert!(is_forwarded_header("content-type"));
+        assert!(is_forwarded_header("accept"));
+        assert!(is_forwarded_header("x-custom"));
+    }
+
+    #[test]
     fn stream_tracker_counts_tokens() {
         let tracker = Arc::new(Mutex::new(StreamSpeedTracker::default()));
         let mut buf = Vec::new();
@@ -1145,7 +1420,7 @@ mod tests {
              data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\
              data: {\"choices\":[{\"delta\":{\"content\":\"B\"}}]}\n",
         );
-        count_stream_tokens(&mut buf, &chunk, &tracker);
+        count_stream_tokens(&mut buf, &chunk, &tracker, &mut None);
         let mut t = tracker.lock().unwrap();
         assert_eq!(t.token_count, 2);
         assert!(t.is_active());
@@ -1162,10 +1437,61 @@ mod tests {
             &mut buf,
             &Bytes::from("data: {\"choices\":[{\"delta\":{\"cont"),
             &tracker,
+            &mut None,
         );
-        count_stream_tokens(&mut buf, &Bytes::from("ent\":\"Hi\"}}]}\n"), &tracker);
+        count_stream_tokens(
+            &mut buf,
+            &Bytes::from("ent\":\"Hi\"}}]}\n"),
+            &tracker,
+            &mut None,
+        );
         let t = tracker.lock().unwrap();
         assert_eq!(t.token_count, 1);
+    }
+
+    #[test]
+    fn stream_capture_writes_memory_record() {
+        let path = std::env::temp_dir().join(format!(
+            "llmtui-serve-capture-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let store = Arc::new(crate::backend::memory::MemoryStore::new_with_max(
+            path.clone(),
+            10,
+        ));
+        let mut capture = Some(AnswerCapture::new(
+            store,
+            "capital of France?".into(),
+            vec!["http://x/1".into()],
+            true,
+        ));
+        let tracker = Arc::new(Mutex::new(StreamSpeedTracker::default()));
+        let mut buf = Vec::new();
+        count_stream_tokens(
+            &mut buf,
+            &Bytes::from("data: {\"choices\":[{\"delta\":{\"content\":\"Paris.\"}}]}\n"),
+            &tracker,
+            &mut capture,
+        );
+        count_stream_tokens(
+            &mut buf,
+            &Bytes::from("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n"),
+            &tracker,
+            &mut capture,
+        );
+        // Capture is dropped once the record is written.
+        assert!(capture.is_none());
+        let content = std::fs::read_to_string(&path).unwrap();
+        let rec: serde_json::Value =
+            serde_json::from_str(content.lines().next().unwrap()).unwrap();
+        assert_eq!(rec["question"], "capital of France?");
+        assert_eq!(rec["answer"], "Paris.");
+        assert_eq!(rec["sources"][0], "http://x/1");
+        assert_eq!(rec["used_web"], true);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

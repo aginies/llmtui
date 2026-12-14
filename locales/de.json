@@ -324,6 +324,7 @@
   "dialog.web_search.engine": "Engine: ",
   "dialog.web_search.engine_url": "Engine-URL: ",
   "dialog.web_search.api_key": "API-Schlüssel: ",
+  "dialog.web_search.memory": "Sessionspeicher: ",
   "dialog.web_search.help": " [↑/↓] Auswählen  [↵] Umstellen/Bearbeiten  [c] Prüfen  [⎋] Schließen  ",
   "dialog.web_search.checking": "Prüfe...",
   "dialog.web_search.ok": "OK",

@@ -471,6 +471,7 @@ pub async fn execute_action(app: &mut App, action: PaletteAction) {
                 engine: engine.clone(),
                 engine_url: engine_url.clone(),
                 api_key: api_key.clone(),
+                memory_enabled: app.config.default.memory_enabled,
                 selected_field: 0,
                 engine_picker_selected: 0,
                 editing: false,

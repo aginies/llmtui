@@ -260,6 +260,11 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
 #input-area.dragover #input-row { border-color: var(--accent); background: var(--hover); }
 #attach-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.1rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s; }
 #attach-btn:hover { color: var(--accent); background: var(--hover); }
+#web-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.05rem; padding: 8px; border-radius: 8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; transition: color 0.12s, background 0.12s; }
+#web-btn:hover { color: var(--accent); background: var(--hover); }
+#web-btn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+#web-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+#web-btn:disabled:hover { color: var(--muted); background: none; }
 #input { flex: 1; padding: 10px 12px; background: none; border: none; color: var(--fg); font-family: inherit; font-size: 1.0rem; line-height: 1.45; outline: none; resize: none; overflow-y: hidden; min-height: 24px; max-height: 40vh; }
 #input::placeholder { color: var(--muted); }
 #send { padding: 10px 22px; background: var(--accent); border: none; color: #fff; cursor: pointer; font-weight: bold; border-radius: 8px; font-size: 0.95rem; font-family: inherit; transition: filter 0.12s, transform 0.12s; }
@@ -352,6 +357,7 @@ body { font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace; backgro
       <button id="attach-btn" title="Attach files">&#128206;</button>
       <input type="file" id="file-input" multiple hidden />
       <textarea id="input" rows="1" placeholder="Type message... Shift+Enter for a new line, $web to search" autocomplete="off" autocapitalize="sentences" spellcheck="false"></textarea>
+      <button id="web-btn" aria-pressed="false" disabled>&#127760;</button>
       <button id="send">Send</button>
     </div>
   </div>
@@ -394,6 +400,8 @@ const DRAFTS_KEY = 'llm-manager-drafts';
 const LANG_KEY = 'llm-manager-lang';
 const AUTOSCROLL_KEY = 'llm-manager-autoscroll';
 let autoScroll = localStorage.getItem(AUTOSCROLL_KEY) !== 'false';
+/// Whether the server has web search enabled (gates the per-conv toggle).
+let webSearchAvailable = false;
 // Unsent input text, per conversation id ({ convId: text }).
 let drafts = {};
 let draftTimer = null;
@@ -462,7 +470,10 @@ const I18N = {
     'error.prefix': 'Error:',
     'redo': 'Redo',
     'edit': 'Edit',
-    'empty.state': 'Start a conversation — type a message below'
+    'empty.state': 'Start a conversation — type a message below',
+    'web.search.on': 'Web search ON — the model searches the web when a message needs it',
+    'web.search.off': 'Web search OFF — click to enable model-evaluated web search',
+    'web.search.disabled': 'Web search is disabled on the server'
   },
   fr: {
     'new.conv': 'Nouvelle conversation',
@@ -528,7 +539,10 @@ const I18N = {
     'error.prefix': 'Erreur :',
     'redo': 'Refaire',
     'edit': 'Modifier',
-    'empty.state': 'Commencez une conversation — saisissez un message ci-dessous'
+    'empty.state': 'Commencez une conversation — saisissez un message ci-dessous',
+    'web.search.on': 'Recherche web activée — le modèle cherchera sur le web quand un message le nécessitera',
+    'web.search.off': 'Recherche web désactivée — cliquez pour activer la recherche web évaluée par le modèle',
+    'web.search.disabled': 'La recherche web est désactivée côté serveur'
   },
   it: {
     'new.conv': 'Nuova conversazione',
@@ -594,7 +608,10 @@ const I18N = {
     'error.prefix': 'Errore:',
     'redo': 'Ripeti',
     'edit': 'Modifica',
-    'empty.state': 'Inizia una conversazione — scrivi un messaggio qui sotto'
+    'empty.state': 'Inizia una conversazione — scrivi un messaggio qui sotto',
+    'web.search.on': 'Ricerca web attiva — il modello cercherà sul web quando un messaggio lo richiederà',
+    'web.search.off': 'Ricerca web disattivata — clicca per attivare la ricerca web valutata dal modello',
+    'web.search.disabled': 'La ricerca web è disattivata sul server'
   }
 };
 
@@ -637,6 +654,7 @@ function cacheDOM() {
   DOM.fileInput = document.getElementById('file-input');
   DOM.input = document.getElementById('input');
   DOM.send = document.getElementById('send');
+  DOM.webBtn = document.getElementById('web-btn');
   DOM.metricsBar = document.getElementById('metrics-bar');
   DOM.mModel = document.getElementById('m-model');
   DOM.mTps = document.getElementById('m-tps');
@@ -676,6 +694,7 @@ function applyLang() {
   if (DOM.newConv) DOM.newConv.textContent = '+ ' + t('new.conv');
   if (DOM.input) DOM.input.placeholder = t('input.placeholder');
   if (DOM.send) DOM.send.textContent = isStreaming ? t('stop') : t('send');
+  updateWebBtn();
   if (DOM.toggleSidebar) DOM.toggleSidebar.title = t('toggle.sidebar');
   if (DOM.toggleSidebar) DOM.toggleSidebar.setAttribute('aria-label', t('toggle.sidebar'));
   if (DOM.themeToggle) DOM.themeToggle.title = t('toggle.theme');
@@ -849,6 +868,20 @@ function authHeaders() {
   const h = { 'Content-Type': 'application/json' };
   if (apiKey) h['Authorization'] = 'Bearer ' + apiKey;
   return h;
+}
+
+/// Refresh the per-conversation web-search toggle (flag + server gating).
+function updateWebBtn() {
+  const btn = DOM.webBtn;
+  if (!btn) return;
+  const conv = conversations[currentConvId];
+  const on = !!(conv && conv.webSearch);
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.disabled = !webSearchAvailable;
+  btn.title = !webSearchAvailable
+    ? t('web.search.disabled')
+    : (on ? t('web.search.on') : t('web.search.off'));
 }
 
 function promptForKey() {
@@ -1592,7 +1625,8 @@ function createConversation(force) {
     messages: [],
     lastUsed: Date.now(),
     totalTokens: 0,
-    totalTime: 0
+    totalTime: 0,
+    webSearch: false
   };
   saveConversations();
   switchConversation(id);
@@ -1614,6 +1648,7 @@ function switchConversation(id) {
   renderConvList();
   renderMessages();
   updateTotals();
+  updateWebBtn();
   if (window.matchMedia('(max-width: 768px)').matches) setSidebarVisible(false);
 }
 
@@ -2245,10 +2280,17 @@ async function streamAssistantReply() {
 
   abortCtrl = new AbortController();
 
+  // Per-conversation "search with every message" toggle: the server forces a
+  // web search for this completion (gated server-side by web_search.enabled).
+  const reqHeaders = authHeaders();
+  if (conv.webSearch && webSearchAvailable) {
+    reqHeaders['X-Web-Search'] = 'always';
+  }
+
   try {
     const resp = await fetch('/v1/chat/completions', {
       method: 'POST',
-      headers: authHeaders(),
+      headers: reqHeaders,
       body: JSON.stringify(body),
       signal: abortCtrl.signal
     });
@@ -2664,6 +2706,9 @@ async function pollMetrics() {
     }
     promptShown = false;
     const data = await resp.json();
+    // Web search availability gates the per-conversation toggle button.
+    webSearchAvailable = !!(data.web_search && data.web_search.enabled);
+    updateWebBtn();
     if (data.status === 'running') {
       // Only update model name from poll when WS not connected (WS is authoritative).
       if (!wsConnected) {
@@ -2732,6 +2777,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.matchMedia('(max-width: 768px)').matches) setSidebarVisible(false);
   });
   DOM.send.addEventListener('click', sendMessage);
+  if (DOM.webBtn) DOM.webBtn.addEventListener('click', () => {
+    if (!webSearchAvailable) return;
+    const conv = conversations[currentConvId];
+    if (!conv) return;
+    conv.webSearch = !conv.webSearch;
+    saveConversations();
+    updateWebBtn();
+  });
   DOM.input.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     // IME composition (CJK input) must keep its Enter.

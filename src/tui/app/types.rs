@@ -360,7 +360,8 @@ pub enum GlobalMode {
         engine: String,
         engine_url: String,
         api_key: Option<String>,
-        selected_field: i32, // -1=enabled, 0=engine, 1=url, 2=api_key
+        memory_enabled: bool,
+        selected_field: i32, // -1=enabled, 0=engine, 1=url, 2=api_key, 3=memory
         engine_picker_selected: usize,
         editing: bool,
         edit_buffer: String,

@@ -24,6 +24,7 @@ pub static DOWNLOAD_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::La
 pub mod benchmark;
 pub mod hardware;
 pub mod hub;
+pub mod memory;
 pub mod server;
 pub mod server_logs;
 pub mod tls;

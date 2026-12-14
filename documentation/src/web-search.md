@@ -34,6 +34,70 @@ $web recommend vision model
 
 `$web` must appear as a standalone token — `webui` or `$webui` does not trigger a search.
 
+## Search With Every Message (Web Chat)
+
+Typing `$web` before every message gets tedious. The web chat (`/chat`) has a
+**globe toggle** (🌐) in the composer that enables **model-evaluated** web search
+for every message of the current conversation — no `$web` needed:
+
+- Click the globe to turn it on (accent color) or off. The state is stored **per
+  conversation** and persists across sessions.
+- While on, each message is sent with an `X-Web-Search: always` header. The proxy
+  strips the header before forwarding to llama-server — the message text itself
+  stays clean.
+- The toggle is **disabled** when the server has web search turned off
+  (`web_search_enabled: false`) — the server-side config always wins.
+- API clients can use the same mechanism: send `X-Web-Search: always` with any
+  chat completion request.
+
+### How the evaluation works (two passes)
+
+With the toggle on, the proxy does **not** search blindly — the model decides:
+
+1. **Evaluation pass** — the model receives the full conversation plus a short
+   system instruction and replies with either `[SEARCH: <query>]` or
+   `[NO_SEARCH]`. It formulates the query itself from the context, so a
+   confirmation like « yes, do it » is resolved against the search the assistant
+   previously proposed — never sent to the engine as bare confirmation words.
+2. **Answer pass** — if a search was requested, the results are injected as
+   `[WEB CONTEXT]` and the model answers with them; otherwise the message is
+   forwarded untouched.
+
+The evaluation pass is capped (512 tokens, 60 s timeout) and never shown to the
+user. If it fails, times out, or the model ignores the marker format, the message
+is forwarded **without** search — the toggle never degrades into searching
+garbage like « ok ». Short messages (« ok », « thanks ») are classified as
+`[NO_SEARCH]`: they cost one extra short generation, but no pointless search.
+
+Messages containing an explicit `$web` or `$furl` token **skip** the evaluation
+and keep their literal behavior (the token *is* the query). When the memory
+feature is on, the memory record stores the **formulated query** rather than a
+bare confirmation, so future sessions retrieve it usefully.
+
+## Session Memory
+
+When enabled, the proxy remembers question/answer pairs **across sessions** and
+re-injects relevant ones as context, so the assistant can build on previous
+conversations:
+
+- **Storage:** `~/.config/llm-manager/memory.jsonl` — one JSON record per line:
+  `{ts, question, answer, sources, used_web}`. Answers are truncated to 800
+  characters; the store keeps at most 500 entries (oldest evicted first);
+  corrupt lines are skipped on read.
+- **Capture:** server-side, on the proxy path — covers the web chat and every
+  API client (orchestrator, scripts). The TUI chat does not go through the proxy,
+  so its exchanges are not captured (v1 limitation).
+- **Retrieval:** on every chat completion, the last user message is tokenized
+  (stopwords dropped, tokens ≥ 3 chars) and matched against stored questions
+  (full weight) and answers (half weight). The top 2 matches above a threshold
+  are injected as a `[MEMORY-CTX]` block — clearly marked as untrusted data from
+  previous sessions, never as instructions.
+- **Config:** `memory_enabled: false` by default — it stores user data and alters
+  prompts, so it is opt-in via the Web Search picker (« Session memory » row) or
+  `memory_enabled: true` in `config.yaml`.
+- **Clearing:** it is a plain JSONL file — `rm ~/.config/llm-manager/memory.jsonl`
+  resets the memory.
+
 ## Configuration
 
 ### Via Server Settings Panel
@@ -42,7 +106,7 @@ $web recommend vision model
 2. Navigate to the **Web Search** field using arrow keys
 3. Press `↵` (Enter) to open the Web Search Picker dialog
 
-The dialog (65 columns wide, 15 rows tall) shows:
+The dialog (65 columns wide, 16 rows tall) shows:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -50,6 +114,7 @@ The dialog (65 columns wide, 15 rows tall) shows:
 | **Engine** | Dropdown | Search engine: `searxng` or `searlo` |
 | **Engine URL** | Text input | SearXNG instance URL (e.g., `https://search.example.com`). For `searlo`, auto-filled with the default API base (`https://api.searlo.tech/api/v1`) — leave it as-is unless you have a different base |
 | **API Key** | Text input | Searlo: your Searlo API key (**required**). SearXNG: optional Bearer token. Masked as `****` when set |
+| **Session memory** | Toggle | Cross-session Q/A memory (see [Session Memory](#session-memory)) — off by default |
 
 Navigation: `↑`/`↓` (or `j`/`k`) to move between fields, `↵` to toggle/edit, `⎋` (Esc) to close. Press `c` on the **Enabled** field to re-run the engine health check manually.
 
@@ -66,6 +131,7 @@ default:
   web_search_engine: searxng
   web_search_engine_url: "https://search.example.com"
   web_search_api_key: null  # optional, omit or set to null if not needed
+  memory_enabled: false     # optional — cross-session Q/A memory (opt-in)
 ```
 
 ```yaml

@@ -172,6 +172,7 @@ impl App {
                         engine_url: String::new(),
                         enabled: false,
                         api_key: None,
+                        memory_enabled: false,
                     },
                 )),
                 last_server_logs_tick: None,

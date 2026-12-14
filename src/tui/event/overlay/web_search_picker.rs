@@ -28,6 +28,7 @@ impl OverlayHandler for WebSearchPickerHandler {
                 engine,
                 engine_url,
                 api_key,
+                memory_enabled,
                 selected_field,
                 engine_picker_selected,
                 editing,
@@ -163,16 +164,22 @@ impl OverlayHandler for WebSearchPickerHandler {
                                     *edit_cursor_pos = edit_buffer.chars().count();
                                     *check_status = None;
                                 }
+                                3 => {
+                                    // Toggle cross-session memory
+                                    *memory_enabled = !*memory_enabled;
+                                    app.config.default.memory_enabled = *memory_enabled;
+                                    ws_changed = true;
+                                }
                                 _ => {}
                             }
                             sync_global_settings(app);
                         }
                         // ── Navigation ─────────────────────────────────────
                         KeyCode::Up | KeyCode::Char('k') if !*editing => {
-                            wrap_field_picker(selected_field, -1, 2, true);
+                            wrap_field_picker(selected_field, -1, 3, true);
                         }
                         KeyCode::Down | KeyCode::Char('j') if !*editing => {
-                            wrap_field_picker(selected_field, -1, 2, false);
+                            wrap_field_picker(selected_field, -1, 3, false);
                         }
                         // ── Esc ────────────────────────────────────────────
                         KeyCode::Esc => {
@@ -253,11 +260,12 @@ impl OverlayHandler for WebSearchPickerHandler {
                 }
             }
             if ws_changed {
-                let (en, eng, url, key) = (
+                let (en, eng, url, key, mem) = (
                     app.config.default.web_search_enabled,
                     app.config.default.web_search_engine.clone(),
                     app.config.default.web_search_engine_url.clone(),
                     app.config.default.web_search_api_key.clone(),
+                    app.config.default.memory_enabled,
                 );
                 let mut ws = app
                     .server
@@ -268,6 +276,7 @@ impl OverlayHandler for WebSearchPickerHandler {
                 ws.engine = eng;
                 ws.engine_url = url;
                 ws.api_key = key;
+                ws.memory_enabled = mem;
             }
         })
     }

@@ -324,6 +324,7 @@
   "dialog.web_search.engine": "Engine: ",
   "dialog.web_search.engine_url": "Engine URL: ",
   "dialog.web_search.api_key": "API Key: ",
+  "dialog.web_search.memory": "Session memory: ",
   "dialog.web_search.help": " [↑/↓] Select  [↵] Toggle/Edit  [c] Check  [⎋] Close  ",
   "dialog.web_search.checking": "Checking...",
   "dialog.web_search.ok": "OK",

@@ -937,6 +937,11 @@ pub struct DefaultParams {
     pub web_search_enabled: bool,
     #[serde(default)]
     pub web_search_api_key: Option<String>,
+    /// Whether proxied chat completions are remembered across sessions
+    /// (question/answer/source records in `memory.jsonl`, see
+    /// `backend::memory`). Opt-in, default false.
+    #[serde(default)]
+    pub memory_enabled: bool,
     #[serde(default)]
     pub api_endpoint_key: Option<String>,
     #[serde(default)]
@@ -1241,6 +1246,7 @@ impl Default for DefaultParams {
             web_search_engine_url: String::new(),
             web_search_enabled: default_web_search_enabled(),
             web_search_api_key: None,
+            memory_enabled: false,
             spec_type: String::new(),
             draft_tokens: 0,
             tags: Vec::new(),
@@ -1396,6 +1402,7 @@ impl Config {
             "web_search_engine_url",
             "web_search_enabled",
             "web_search_api_key",
+            "memory_enabled",
             "spec_type",
             "draft_tokens",
             "tags",

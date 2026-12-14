@@ -11,6 +11,8 @@ pub struct InjectedPrompt {
     pub content: String,
     /// Whether web search was actually performed.
     pub performed: bool,
+    /// URLs fetched/gathered for this request (for memory records).
+    pub sources: Vec<String>,
 }
 
 type LogCallback = std::sync::Mutex<Option<Box<dyn Fn(String) + Send + Sync>>>;
@@ -31,7 +33,7 @@ fn log(cb: &LogCallback, msg: String) {
 /// assistant/system text.
 /// Returns None if there is no user message or its content is not a supported
 /// type (String or Array of text parts).
-fn extract_last_message_content(messages: &serde_json::Value) -> Option<String> {
+pub fn extract_last_message_content(messages: &serde_json::Value) -> Option<String> {
     let messages_array = messages.get("messages").and_then(|m| m.as_array())?;
     let last_user_msg = messages_array
         .iter()
@@ -55,8 +57,110 @@ fn extract_last_message_content(messages: &serde_json::Value) -> Option<String> 
     }
 }
 
+/// Whether a search should run for this request.
+///
+/// Truth table: the `$web` keyword *or* the client-forced flag (header
+/// `X-Web-Search: always`) triggers a search, but only when web search is
+/// enabled server-side.
+fn search_decision(needs: bool, force: bool, enabled: bool) -> bool {
+    (needs || force) && enabled
+}
+
+/// Whether a search should run, given the optional model-formulated query.
+/// When the evaluation pass produced a query (`Some`), the search runs
+/// whenever web search is enabled server-side; otherwise fall back to the
+/// `$web`/forced truth table.
+fn search_decision_with_override(
+    override_present: bool,
+    needs: bool,
+    force: bool,
+    enabled: bool,
+) -> bool {
+    if override_present {
+        enabled
+    } else {
+        search_decision(needs, force, enabled)
+    }
+}
+
+/// The effective search query: the model-formulated query when available
+/// (whitespace-normalized), otherwise the user's message with `$web` tokens
+/// stripped.
+fn resolve_query(query_override: Option<&str>, content: &str) -> String {
+    let raw = match query_override {
+        Some(q) => q,
+        None => &content.replace("$web", " "),
+    };
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// System instruction appended during the model-driven search evaluation
+/// pass (pass 1 of 2). The model sees the full conversation and decides
+/// whether the user's latest message requires a web search — and formulates
+/// the query itself when it does. This resolves confirmations like « yes, do
+/// it » against the assistant's previous proposal instead of sending the bare
+/// confirmation words to the search engine.
+pub const EVAL_SYSTEM_INSTRUCTION: &str = "[WEB SEARCH EVALUATION]\n\
+You are in evaluation mode. Do NOT write an answer to the user in this step.\n\
+Read the conversation history and the user's latest message, then decide whether\n\
+answering requires fresh information from the web (current events, prices,\n\
+availability, recent facts, or the user confirming or repeating a web search you\n\
+previously proposed).\n\
+- If a web search is needed, reply with exactly one line:\n\
+[SEARCH: <query>]\n\
+where <query> is a self-contained search phrase built from the conversation\n\
+context — for example, expand a confirmation like \"yes, do it\" into the actual\n\
+subject that was proposed. Never use bare confirmation words alone as the query.\n\
+- If no web search is needed, reply with exactly one line:\n\
+[NO_SEARCH]";
+
+/// Parse the model's evaluation reply. Returns `Some(query)` when the model
+/// requested a search with `[SEARCH: <query>]` (marker case-insensitive,
+/// lenient about surrounding text; only a trailing `]` is stripped so queries
+/// may contain brackets). `None` for `[NO_SEARCH]`, empty queries, or
+/// unparseable output — callers treat `None` as "forward the request
+/// untouched", never as "search the literal message".
+pub fn parse_eval_response(text: &str) -> Option<String> {
+    const MARKER: &str = "[search:";
+    let lower = text.to_ascii_lowercase();
+    let start = lower.find(MARKER)? + MARKER.len();
+    let rest = &text[start..];
+    let line = rest.lines().next().unwrap_or("").trim();
+    let query = line.strip_suffix(']').unwrap_or(line).trim();
+    if query.is_empty() {
+        None
+    } else {
+        Some(query.to_string())
+    }
+}
+
+/// Build the pass-1 evaluation request: the original conversation with the
+/// evaluation instruction appended as a system message, generation capped and
+/// streaming disabled (the reply is parsed, never shown to the user).
+pub fn build_eval_request(request: &serde_json::Value, max_tokens: u32) -> serde_json::Value {
+    let mut body = request.as_object().cloned().unwrap_or_default();
+    body.insert("stream".to_string(), serde_json::Value::Bool(false));
+    body.insert("max_tokens".to_string(), serde_json::json!(max_tokens));
+    // Some clients use the newer OpenAI field name; keep both capped so the
+    // evaluation stays a short marker exchange.
+    if body.contains_key("max_completion_tokens") {
+        body.insert(
+            "max_completion_tokens".to_string(),
+            serde_json::json!(max_tokens),
+        );
+    }
+    if let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut()) {
+        messages.push(serde_json::json!({
+            "role": "system",
+            "content": EVAL_SYSTEM_INSTRUCTION
+        }));
+    }
+    serde_json::Value::Object(body)
+}
+
 /// Build the full prompt to send to llama-server, including web search context injection.
 /// Returns the original request if no web search is needed or the preset doesn't match.
+#[allow(clippy::too_many_arguments)]
 pub async fn build_injected_prompt(
     preset_name: &str,
     messages: &serde_json::Value,
@@ -64,13 +168,15 @@ pub async fn build_injected_prompt(
     web_search_engine: &str,
     web_search_engine_url: &str,
     web_search_api_key: &str,
+    force_search: bool,
+    query_override: Option<&str>,
     log_callback: &LogCallback,
 ) -> InjectedPrompt {
     log(
         log_callback,
         format!(
-            "Web search: preset='{}', enabled={}",
-            preset_name, web_search_enabled
+            "Web search: preset='{}', enabled={}, forced={}",
+            preset_name, web_search_enabled, force_search
         ),
     );
 
@@ -84,31 +190,40 @@ pub async fn build_injected_prompt(
             return InjectedPrompt {
                 content: String::new(),
                 performed: false,
+                sources: Vec::new(),
             };
         }
     };
 
     let urls = web_search::extract_fetch_urls(&content);
     let needs = web_search::needs_search(&content);
-    let do_search = needs && web_search_enabled;
+    let do_search = search_decision_with_override(
+        query_override.is_some(),
+        needs,
+        force_search,
+        web_search_enabled,
+    );
     let do_fetch = !urls.is_empty();
 
     if !do_search && !do_fetch {
         log(
             log_callback,
-            "Web search: no $furl markers and no $web keyword, skipping".into(),
+            "Web search: no $furl markers, no $web keyword and not forced, skipping".into(),
         );
         return InjectedPrompt {
             content: String::new(),
             performed: false,
+            sources: Vec::new(),
         };
     }
 
     info!(
-        "Web context: do_search={} (needs={}, enabled={}), do_fetch={} ({} URLs) for '{}'",
+        "Web context: do_search={} (needs={}, forced={}, enabled={}, query_override={}), do_fetch={} ({} URLs) for '{}'",
         do_search,
         needs,
+        force_search,
         web_search_enabled,
+        query_override.is_some(),
         do_fetch,
         urls.len(),
         &content[..content
@@ -127,11 +242,7 @@ pub async fn build_injected_prompt(
         ),
     );
 
-    let query = content
-        .replace("$web", " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let query = resolve_query(query_override, &content);
     if do_search && query.is_empty() {
         log(
             log_callback,
@@ -265,6 +376,7 @@ pub async fn build_injected_prompt(
         return InjectedPrompt {
             content: String::new(),
             performed: false,
+            sources: Vec::new(),
         };
     }
 
@@ -349,6 +461,7 @@ pub async fn build_injected_prompt(
     InjectedPrompt {
         content: new_content,
         performed: true,
+        sources: all_sources,
     }
 }
 
@@ -356,6 +469,21 @@ pub async fn build_injected_prompt(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn search_decision_truth_table() {
+        // $web keyword alone (server enabled) → search.
+        assert!(search_decision(true, false, true));
+        // Forced (header) without $web (server enabled) → search.
+        assert!(search_decision(false, true, true));
+        // Both → search.
+        assert!(search_decision(true, true, true));
+        // Server disabled → never search, whatever the client wants.
+        assert!(!search_decision(true, false, false));
+        assert!(!search_decision(false, true, false));
+        // Nothing requested → no search.
+        assert!(!search_decision(false, false, true));
+    }
 
     #[test]
     fn last_message_content_plain_user() {
@@ -417,5 +545,90 @@ mod tests {
             extract_last_message_content(&req).as_deref(),
             Some("part one part two")
         );
+    }
+
+    #[test]
+    fn search_decision_with_override_truth_table() {
+        // Model-formulated query → search runs whenever the server allows it,
+        // whatever the message text says.
+        assert!(search_decision_with_override(true, false, false, true));
+        assert!(!search_decision_with_override(true, false, false, false));
+        // No override → falls back to the $web/forced truth table.
+        assert!(search_decision_with_override(false, true, false, true));
+        assert!(!search_decision_with_override(false, false, false, true));
+    }
+
+    #[test]
+    fn resolve_query_override_wins_and_normalizes() {
+        // Override wins over the message content and is whitespace-normalized.
+        assert_eq!(
+            resolve_query(Some("  hotel   florence  "), "oui fait le $web"),
+            "hotel florence"
+        );
+        // No override → strip $web tokens and normalize.
+        assert_eq!(resolve_query(None, "hello $web world"), "hello world");
+        assert_eq!(resolve_query(None, "plain message"), "plain message");
+    }
+
+    #[test]
+    fn parse_eval_response_variants() {
+        // Exact marker.
+        assert_eq!(
+            parse_eval_response("[SEARCH: hotel florence]").as_deref(),
+            Some("hotel florence")
+        );
+        // Case-insensitive marker, lenient about surrounding text.
+        assert_eq!(
+            parse_eval_response("Sure![search: Booking Firenze 4 stars]\nHope that helps")
+                .as_deref(),
+            Some("Booking Firenze 4 stars")
+        );
+        // Internal brackets survive (only a trailing `]` is stripped).
+        assert_eq!(
+            parse_eval_response("[SEARCH: [bug] crash fix]").as_deref(),
+            Some("[bug] crash fix")
+        );
+        // No search / empty query / garbage → None.
+        assert_eq!(parse_eval_response("[NO_SEARCH]"), None);
+        assert_eq!(parse_eval_response("[SEARCH:    ]"), None);
+        assert_eq!(parse_eval_response("I will answer the user directly."), None);
+        assert_eq!(parse_eval_response(""), None);
+    }
+
+    #[test]
+    fn build_eval_request_caps_and_appends_system_instruction() {
+        let req = json!({
+            "model": "test",
+            "stream": true,
+            "max_tokens": 4096,
+            "messages": [{"role": "user", "content": "oui fait le"}]
+        });
+        let eval = build_eval_request(&req, 512);
+        assert_eq!(eval["stream"], json!(false));
+        assert_eq!(eval["max_tokens"], json!(512));
+        let msgs = eval["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["content"], json!("oui fait le"));
+        assert_eq!(msgs[1]["role"], json!("system"));
+        assert!(msgs[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("[WEB SEARCH EVALUATION]"));
+    }
+
+    #[test]
+    fn build_eval_request_overrides_max_completion_tokens_when_present() {
+        let req = json!({"messages": [], "max_completion_tokens": 2048});
+        let eval = build_eval_request(&req, 512);
+        assert_eq!(eval["max_completion_tokens"], json!(512));
+        assert_eq!(eval["max_tokens"], json!(512));
+    }
+
+    #[test]
+    fn build_eval_request_without_messages_stays_valid() {
+        let req = json!({"model": "test"});
+        let eval = build_eval_request(&req, 512);
+        assert_eq!(eval["stream"], json!(false));
+        assert!(eval.get("messages").is_none());
     }
 }

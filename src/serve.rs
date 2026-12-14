@@ -706,6 +706,7 @@ pub async fn serve_model(opts: ServeOptions) -> Result<()> {
             engine_url: settings.web_search_engine_url.clone(),
             enabled: config.default.web_search_enabled,
             api_key: config.default.web_search_api_key.clone(),
+            memory_enabled: config.default.memory_enabled,
         }));
         let log_cb = Arc::new(std::sync::Mutex::new(None));
         let log_cb_clone = log_cb.clone();
